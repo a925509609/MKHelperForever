@@ -1659,7 +1659,12 @@ local function CreateCheckbox(config)
         iconTexture:SetAlpha(1)
         checkbox:SetAlpha(1)
         iconFrame:LockHighlight()
-        if config.tooltipText then
+        -- ★★★ 2026-11-22 面板审计修复⑤：以下两处原来直接做字符串拼接
+        --   （tipText .. "\n宏/..."、config.tooltipText .. exclusiveTip .. usageTip），
+        --   开关项一旦漏写 tooltipText 就会 "attempt to concatenate a nil value" 崩溃，
+        --   而且是在悬停时才炸（面板看着正常、鼠标一放上去就报错）。统一先归一成字符串。
+        local baseTip = type(config.tooltipText) == "string" and config.tooltipText or ""
+        if baseTip ~= "" then
             -- ★ 2026-11-10：互斥组开关在提示里明确写清「与谁互斥」，避免玩家以为还能双开
             local exclusiveTip = ""
             if config.exclusiveGroup then
@@ -1691,7 +1696,7 @@ local function CreateCheckbox(config)
                 usageTip = usageTip .. "\n|cff00adf0右键：打开额外条件设置|r"
             end
             GameTooltip:SetOwner(self, config.tooltipAnchor or "ANCHOR_RIGHT")
-            GameTooltip:SetText(config.tooltipText .. exclusiveTip .. usageTip)
+            GameTooltip:SetText(baseTip .. exclusiveTip .. usageTip)
             GameTooltip:Show()
         end
     end
@@ -2074,9 +2079,11 @@ local function CreateMenuSlider(config)
             local palH3 = WR_UI_P()
             textFrame:SetTextColor(palH3.accent[1], palH3.accent[2], palH3.accent[3], 1)
         end
-        if config.tooltipText then
+        -- ★ 2026-11-22 面板审计修复⑤（滑块侧）：tooltipText 缺失时同样不能裸拼接
+        local sliderTip = type(config.tooltipText) == "string" and config.tooltipText or ""
+        if sliderTip ~= "" then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            local tipText = config.tooltipText
+            local tipText = sliderTip
             if config.saveVariable then
                 tipText = tipText .. "\n宏/" .. config.saveVariable .. " 空格<数值> 快速设置"
             end
@@ -2361,6 +2368,66 @@ local function CreateTalentFrame(DM_List, CB_List, specName)
         -- 如果有复选框配置，则创建复选框
         if CB_List then
             for _, config in ipairs(CB_List) do
+                -- ★★★ 2026-11-22 面板审计修复①：CB 列表里的按钮项（isButton）。
+                --   此前只有 DM 列表支持 isButton；战士防护的「爆发全开 / 全关 / 切换」
+                --   三个按钮写在 CB 里 → 被当成图标项走 CreateCheckbox：
+                --     · IconID=nil → iconTexture:SetTexture(nil)
+                --     · row/column=nil → 进入 WR_LayoutTalentCheckboxes 的 table.sort 时
+                --       触发 "attempt to compare nil with number" → 整块面板构建中断。
+                --   现在与 DM 的按钮行同口径：渲染到「设置」菜单区（标签 + 按钮），不占图标格。
+                local skipItem = false
+                if config.isButton then
+                    local btnRow = (Frame.dmCount or 0) + (Frame.cbButtonRow or 0) + 1
+                    Frame.cbButtonRow = (Frame.cbButtonRow or 0) + 1
+                    local yOffset = -MENU_TOP_PAD - MENU_ROW_H * (btnRow - 1)
+                    local label = MenuBox:CreateFontString(nil, "ARTWORK")
+                    label:SetFont(STANDARD_TEXT_FONT, 13, "")
+                    do
+                        local palBtn = WR_UI_P()
+                        label:SetTextColor(palBtn.text[1], palBtn.text[2], palBtn.text[3], 1)
+                    end
+                    label:SetText(config.text or "")
+                    local labelX = config.x or GLOBAL_INNER_PAD
+                    label:SetPoint("TOPLEFT", MenuBox, "TOPLEFT", labelX, yOffset)
+                    label:SetSize(config.labelWidth or MENU_LABEL_W, 16)
+                    label:SetJustifyH("LEFT")
+                    local btn = CreateFrame("Button", nil, MenuBox, "UIPanelButtonTemplate")
+                    btn:SetSize(config.buttonWidth or 110, 20)
+                    btn:SetPoint("LEFT", label, "RIGHT", 8, 0)
+                    btn:SetText(config.buttonText or config.text or "")
+                    btn:SetScript("OnClick", function()
+                        local fn = config.onClick and _G[config.onClick]
+                        if type(fn) == "function" then fn() end
+                    end)
+                    if config.tooltipText and config.tooltipText ~= "" then
+                        btn:SetScript("OnEnter", function(self)
+                            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                            GameTooltip:SetText(config.tooltipText)
+                            GameTooltip:Show()
+                        end)
+                        btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                    end
+                    Frame.dmLabels[config.buttonName or ("cbbtn" .. btnRow)] = label
+                    table.insert(Frame.menuButtons, btn)
+                    -- ★★★ 2026-11-22 面板审计修复④：记下这两个控件，稍后并入 menuWidgets，
+                    --   让「设置」分区折叠时它们也跟着隐藏。
+                    if not Frame.cbMenuWidgets then Frame.cbMenuWidgets = {} end
+                    table.insert(Frame.cbMenuWidgets, label)
+                    table.insert(Frame.cbMenuWidgets, btn)
+                    skipItem = true
+                elseif not (config.row and config.column) then
+                    -- ★★★ 2026-11-22 面板审计修复②：缺 row/column 的开关项会让
+                    --   WR_LayoutTalentCheckboxes 里的 table.sort 直接抛错（nil 与 number 比较），
+                    --   整块面板（含菜单区）都建不出来。这里提前拦掉并只告警一次。
+                    if not Frame.warnedBadCB then Frame.warnedBadCB = {} end
+                    local badKey = tostring(config.saveVariable or config.text or "?")
+                    if not Frame.warnedBadCB[badKey] then
+                        Frame.warnedBadCB[badKey] = true
+                        PrintToVisible(string.format("|cffff0000警告|r: 开关项 [%s] 缺少 row/column，已跳过（请检查菜单配置）", badKey))
+                    end
+                    skipItem = true
+                end
+                if not skipItem then
                 -- 惰性创建对应分类标题条：无 section 的开关归入「自动」；自动/爆发/审判buff/圣印/插入 均显示
                 local cbSection = config.section or "自动"
                 if not Frame.sectionHeaders[cbSection] then
@@ -2383,6 +2450,11 @@ local function CreateTalentFrame(DM_List, CB_List, specName)
                     radioVariable = config.radioVariable,
                     radioValue = config.radioValue,
                     radioDefault = config.radioDefault,
+                    -- ★★★ 2026-11-22 面板审计修复③：这两个字段以前没透传 →
+                    --   CB 列表里写 onRightClick（右键打开额外条件）的开关全部失效；
+                    --   requiresVariable（子项勾选自动开父总开关）也只在 DM 生效。
+                    onRightClick = config.onRightClick,
+                    requiresVariable = config.requiresVariable,
                 })
                 table.insert(Frame.cbItems, {
                     iconFrame = iconFrame,
@@ -2392,11 +2464,23 @@ local function CreateTalentFrame(DM_List, CB_List, specName)
                     config = config,
                     anchorTo = DM_Text,
                 })
+                end
             end
             -- ★ 2026-11-11：所有单选按钮登记完毕后统一刷新一次，保证初始勾选与 PigSet 一致
             for _, config in ipairs(CB_List) do
                 if config.radioVariable then
                     WR_ConfigRadio_Refresh(config.radioVariable)
+                end
+            end
+            -- ★★★ 2026-11-22 面板审计修复④（续）：CB 里的按钮行要计入菜单区行数。
+            --   WR_LayoutConfigFrame 用 Frame.dmCount 算 menuRegionH；不加上这几行的话
+            --   按钮会落在菜单区之外，被下面的图标区盖住（点了也没反应）。
+            if (Frame.cbButtonRow or 0) > 0 then
+                Frame.dmCount = (Frame.dmCount or 0) + Frame.cbButtonRow
+                if Frame.cbMenuWidgets then
+                    for _, widget in ipairs(Frame.cbMenuWidgets) do
+                        table.insert(Frame.menuWidgets, widget)
+                    end
                 end
             end
         end

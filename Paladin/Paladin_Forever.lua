@@ -2026,6 +2026,33 @@ WR_PaladinForever_SPELL_RANGE = {
 --     UnitIsDead / UnitIsDeadOrGhost / UnitIsGhost 任一明确回答 true → 死亡；
 --     另加「血量读得到且 ≤0」兜底；读不到（secret / API 缺失 / 抛错）一律放行。
 -- ============================================================
+-- ★★★ 2026-11-21 四十三次修复：全局 secret 安全布尔收敛（true / false / nil=读不到）。
+--   与 Paladin_Forever_Prot.lua 里那个 local SafeBool 同口径，但导出为全局，
+--   供 Paladin_Forever.lua 的目标门（TargetCastable / InSpellRange）使用：
+--   Forever 12.x 在战斗 / 副本受限上下文里 UnitExists / UnitCanAttack 等接口
+--   可能返回 secret boolean，裸 not / 裸 == 比较会抛错或拿不到确认值。
+--   只有【确认 false】才算 false；secret / 抛错 / nil 一律返回 nil，调用方放行。
+function WR_PaladinForever_SafeBoolForGate(v)
+    -- ★ 顺序不能换：secret boolean 的 type() 同样是 "boolean"，
+    --   先做 secret 检测才能避免「把 secret 值当普通布尔返回给调用方做 == 比较」。
+    if WR_IsSecretValue ~= nil then
+        local okS, sec = pcall(WR_IsSecretValue, v)
+        if okS and sec == true then return nil end
+    end
+    -- ★ nil = 客户端明确「没有这个单位 / 不满足」：按 false 处理（与旧代码
+    --   `if not UnitExists(unit) then return false end` 完全一致，
+    --   不能因为改成 secret 安全就把「明确没有」也放行 —— 那会让
+    --   无目标时照样点亮需要敌方目标的技能）。
+    if v == nil then return false end
+    if type(v) == "boolean" then return v end
+    local okT, isTrue = pcall(function() return v == true end)
+    if okT and isTrue == true then return true end
+    local okF, isFalse = pcall(function() return v == false end)
+    if okF and isFalse == true then return false end
+    return nil
+end
+_G.WR_PaladinForever_SafeBoolForGate = WR_PaladinForever_SafeBoolForGate
+
 function WR_PaladinForever_UnitIsDeadOrGhost(unit)
     if type(unit) ~= "string" or unit == "" then return false end
     -- ① 单位状态三接口：任何一个明确回答 true → 死亡。
@@ -2054,12 +2081,32 @@ function WR_PaladinForever_UnitIsDeadOrGhost(unit)
 end
 
 -- 目标是否「存在 + 可攻击 + 活着」（射程之外的另一半门）
---   ★ 与 CanApplySeal 一致：UnitExists / UnitCanAttack / UnitIsDead 都是客户端标准 API，
---     主循环本来就裸调用，这里不做 type() 防御（否则 mock/兼容层下会被误判成不可用）。
+--   ★ 2026-11-21 更新：不再裸调。UnitExists / UnitCanAttack 在受限上下文可能返回
+--     secret boolean，裸 not 拿不到「确认的 true」甚至直接抛错，会让本函数恒 false
+--     → CanHitTarget 全线失败 → 整条循环不亮（详见下方四十三次修复注释）。
+--     现在统一 ~= nil 存在性判断 + pcall 调用 + SafeBoolForGate 收敛。
 function WR_PaladinForever_TargetCastable(unit)
     unit = unit or "target"
-    if not UnitExists(unit) then return false end
-    if not UnitCanAttack("player", unit) then return false end
+    -- ★★★ 2026-11-21 四十三次修复：「多个红衣豪侠时不亮色块」。
+    --   旧写法 `if not UnitExists(unit)` / `if not UnitCanAttack(...)` 是裸真值判断：
+    --   受限上下文（副本 / 首领战 / 多目标混战）里这两个接口可能返回 secret boolean，
+    --   裸 not 拿不到「确认的 true」甚至直接抛错 —— 于是本函数恒 false，
+    --   而它是 CanHitTarget 的第一道门，审判 / 神圣打击 / 奉献 / 驱邪术 / 愤怒之锤
+    --   全部经它 → 整条循环一个色块都不亮（单目标木桩不会触发 secret，所以正常）。
+    --   口径改为：只采信「确认 false」才否决，secret / 抛错一律放行
+    --   （与射程 999、尸体判定同口径：宁可多打一次，绝不因读不到而全灭）。
+    -- ★ 铁律：不要用 type(x)=="function" 判 API 是否存在 —— 兼容层 / 离线夹具里
+    --   这些全局可能是可调用 userdata，type 守卫会让整段静默跳过，
+    --   结果就是「门永远放行」（本次夹具实证：无目标时照样点亮制裁之锤）。
+    --   统一改成 ~= nil 存在性判断 + pcall 调用。
+    if UnitExists ~= nil then
+        local okE, exists = pcall(UnitExists, unit)
+        if okE and WR_PaladinForever_SafeBoolForGate(exists) == false then return false end
+    end
+    if UnitCanAttack ~= nil then
+        local okA, attack = pcall(UnitCanAttack, "player", unit)
+        if okA and WR_PaladinForever_SafeBoolForGate(attack) == false then return false end
+    end
     -- ★★★ 2026-11-13：死亡/尸体判定改走统一门 WR_PaladinForever_UnitIsDeadOrGhost——
     --   裸 UnitIsDead 真值判断拿不到 secret 的「确认 true」，且从未查 UnitIsGhost，
     --   尸体（含 ghost 态）目标被当成活体放行 → 审判 buff 状态机对着尸体切圣印/亮审判。
@@ -2077,8 +2124,23 @@ function WR_PaladinForever_InSpellRange(spell, unit)
     if not maxRange then return true end          -- 自身/Buff 技能不判射程
     -- ★ 与 CanApplySeal 同一写法：WR_UnitRange 是工程内 Lua 函数，直接按真值调用
     --   （不要用 type()=="function" 判，兼容层下它是 userdata，会被误判成不可用而放行）。
-    local range = WR_UnitRange and WR_UnitRange(unit or "target")
-    range = tonumber(range) or 999
+    -- ★★★ 2026-11-21 四十三次修复：这里必须包 pcall —— WR_UnitRange 内部
+    --   `guid == nil` 在 secret GUID 上会直接抛错，而本函数是 CanHitTarget 的
+    --   第二道门，审判 / 神圣打击 / 奉献 / 驱邪术 / 愤怒之锤全经它 →
+    --   一次抛错 = 该 tick 整条循环被看门狗吞掉（多目标混战更容易踩到）。
+    --   抛错 / secret / 非数字一律按 999（未知）处理 → 放行，绝不因此全灭。
+    local rawRange
+    local okR, vR = pcall(function() return WR_UnitRange and WR_UnitRange(unit or "target") end)
+    if okR then rawRange = vR end
+    if type(WR_IsSecretValue) == "function" and rawRange ~= nil then
+        local okS, sec = pcall(WR_IsSecretValue, rawRange)
+        if okS and sec == true then rawRange = nil end
+    end
+    local range = 999
+    if rawRange ~= nil then
+        local okN, n = pcall(tonumber, rawRange)
+        if okN and type(n) == "number" then range = n end
+    end
     if range >= 999 then return true end          -- 读不到 → 放行
     return range <= maxRange
 end
@@ -6947,23 +7009,33 @@ local function WR_PaladinForever_CleanseAuraUpByName(unit, name)
         return true
     end
     if cu ~= nil then
-        if unit == "player" then
-            local fnP = cu.GetPlayerAuraBySpellName or cu.GetAuraDataBySpellName
-            if fnP ~= nil then
-                local ok, aura = pcall(fnP, name)
-                if ok then
-                    local v = isUp(aura)
-                    if v == true then return true end
-                end
+        -- ★★★ 2026-11-22 修复：标准 API C_UnitAuras.GetAuraDataBySpellName 的
+        --   filter 默认值是 `HELPFUL` —— 按名字查「减益」必须显式传 `HARMFUL`，
+        --   否则永远只查增益栏，清洁术的名字轮询在真机上恒 miss
+        --   （诊断「名称轮询=nil」的另一半根因）。
+        --   另外 GetPlayerAuraBySpellName / GetUnitAuraBySpellName 不是标准 API
+        --   （wiki 无此页），旧写法把它们与 GetAuraDataBySpellName 混在同一个
+        --   `or` 里，一旦前者缺失就会用错参数形态调用后者（fnP(name) 少传 unit），
+        --   这里按 API 真身拆开、各自独立探测。
+        if unit == "player" and cu.GetPlayerAuraBySpellName ~= nil then
+            local fnP = cu.GetPlayerAuraBySpellName
+            local ok, aura = pcall(fnP, name, "HARMFUL")
+            if not ok then
+                ok, aura = pcall(fnP, name)
             end
+            if ok and isUp(aura) == true then return true end
         end
-        local fnU = cu.GetUnitAuraBySpellName or cu.GetAuraDataBySpellName
-        if fnU ~= nil then
-            local ok2, aura2 = pcall(fnU, unit, name)
-            if ok2 then
-                local v2 = isUp(aura2)
-                if v2 == true then return true end
+        if cu.GetUnitAuraBySpellName ~= nil then
+            local fnU = cu.GetUnitAuraBySpellName
+            local ok2, aura2 = pcall(fnU, unit, name, "HARMFUL")
+            if not ok2 then
+                ok2, aura2 = pcall(fnU, unit, name)
             end
+            if ok2 and isUp(aura2) == true then return true end
+        end
+        if cu.GetAuraDataBySpellName ~= nil then
+            local ok3, aura3 = pcall(cu.GetAuraDataBySpellName, unit, name, "HARMFUL")
+            if ok3 and isUp(aura3) == true then return true end
         end
     end
     -- 经典 UnitDebuff(unit, 名字)：脱战可用（战斗中本服走兼容包装，返回 nil）。

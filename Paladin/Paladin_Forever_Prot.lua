@@ -175,15 +175,119 @@ end
 -- 口径（与 Paladin_Forever.lua:1987 UnitIsDeadOrGhost 一致）：比较本身包 pcall，
 --   只有【确认 true】才算 true；secret / 抛错一律返回 nil，由调用方决定放行还是跳过。
 local function WR_PaladinForever_SafeBool(v)
-    if type(v) == "boolean" then return v end
-    if v == nil then return nil end
+    -- ★ 四十三次修复：secret 检测必须排在 type()=="boolean" 之前（secret boolean 的
+    --   type() 也是 "boolean"）；nil 表示客户端明确「没有 / 不满足」→ 按 false，
+    --   与旧代码裸 `not UnitExists(...)` 语义保持一致。
     if WR_PaladinForever_IsSecret(v) then return nil end
+    if v == nil then return false end
+    if type(v) == "boolean" then return v end
     local okT, isTrue = pcall(function() return v == true end)
     if okT and isTrue == true then return true end
     local okF, isFalse = pcall(function() return v == false end)
     if okF and isFalse == true then return false end
     return nil
 end
+
+-- ============================================================
+-- ★★★ 2026-11-21 四十三次修复：「防骑打多个红衣豪侠时不亮色块、不跑循环」
+-- ------------------------------------------------------------
+-- 现象：拉一群小怪时整条防护循环一个色块都不亮（连神圣之盾、攻击都没有），
+--   单目标 / 木桩一切正常。
+--
+-- 根因：防护循环第 5 段的战斗门是
+--     if not (UnitAffectingCombat("player") and TargetInCombat) then return false end
+--   而 TargetInCombat 来自 WR_UnitInCombat("target")。那个函数本来的用途是
+--   「多线 / 切目标时这个目标值不值得切过去」，里面混了三条与「在不在战斗」
+--   完全无关的否决，任何一条命中都会让整条防护循环在第一道门就 return false：
+--
+--   ① WR_IsDamageBlocked → IsMonsterBlocked(name, "target")：
+--      WCL 怪物屏蔽表里 PHASES 的副本小怪默认 target=true（默认排除），
+--      只要玩家开着「启用怪物屏蔽」，当前目标是小怪时这里直接返回 false。
+--      多目标场景下当前目标几乎必然是小怪 → 循环整个不跑。
+--   ② WR_Invincible(Unit)：目标身上挂着「神圣屏障 / 灵魂护甲 / 虚空之盾 /
+--      铁树皮盾 …」这类无敌类 Buff（红衣系小怪常见）→ 返回 false。
+--   ③ 裸比较：UnitIsDead / UnitIsPlayer / UnitAffectingCombat /
+--      UnitThreatSituation(...) ~= nil / WR_GetUnitHP(Unit) < 1 全都没有
+--      secret 收敛。受限上下文（副本 / 首领战）里这些接口返回 secret 值时
+--      直接抛「attempt to compare a secret ...」→ 整个 tick 被看门狗吞掉
+--      → 该 tick 什么都不亮（多目标时更容易踩到）。
+--
+-- 修法：防护循环改用专用门 WR_PaladinForever_ProtTargetEngaged —— 只回答
+--   「这个目标现在值得打吗」：存在 + 可攻击 + 非尸体 + 非玩家。
+--   屏蔽表 / 无敌 Buff / 仇恨状态一律不参与（它们属于「切目标」决策，
+--   不属于「能不能开始打」）。所有比较走 pcall + SafeBool，
+--   读不到一律放行（口径与射程 999 一致：宁可多打，不可不亮）。
+-- ============================================================
+-- ★ 铁律：本仓库一律不用 type(x)=="function" 判 API 是否存在 ——
+--   兼容层 / 夹具里这些全局可能是可调用 userdata，type 守卫会让整段静默跳过，
+--   结果就是「门永远放行」或「读数永远是兜底值」（本次 P5/R4 夹具实证）。
+--   统一改成 pcall 探测：调不通就当「读不到」，再按各函数的保守口径处理。
+function WR_PaladinForever_ProtTargetEngaged(unit)
+    unit = unit or "target"
+    if UnitExists ~= nil then
+        local okE, exists = pcall(UnitExists, unit)
+        if okE and WR_PaladinForever_SafeBool(exists) == false then return false end
+    end
+    if UnitCanAttack ~= nil then
+        local okA, attack = pcall(UnitCanAttack, "player", unit)
+        if okA and WR_PaladinForever_SafeBool(attack) == false then return false end
+    end
+    if WR_PaladinForever_UnitIsDeadOrGhost ~= nil then
+        local okD, dead = pcall(WR_PaladinForever_UnitIsDeadOrGhost, unit)
+        if okD and dead == true then return false end
+    end
+    if UnitIsPlayer ~= nil then
+        local okP, isPlayer = pcall(UnitIsPlayer, unit)
+        if okP and WR_PaladinForever_SafeBool(isPlayer) == true then return false end
+    end
+    return true
+end
+_G.WR_PaladinForever_ProtTargetEngaged = WR_PaladinForever_ProtTargetEngaged
+
+-- 安全读距离：secret GUID / LibRangeCheck 抛错 / 非数字一律收敛成 999（未知）。
+--   ★ 为什么必须包 pcall：WR_UnitRange 内部 `guid == nil` 在 secret GUID 上会抛，
+--     而它在防护循环开头就被调用 —— 一次抛错 = 整 tick 不亮。
+function WR_PaladinForever_SafeUnitRange(unit)
+    if WR_UnitRange == nil then return 999 end
+    local ok, v = pcall(WR_UnitRange, unit)
+    if not ok then return 999 end
+    if WR_PaladinForever_IsSecret(v) then return 999 end
+    local okN, n = pcall(tonumber, v)
+    if not okN or type(n) ~= "number" then return 999 end
+    return n
+end
+_G.WR_PaladinForever_SafeUnitRange = WR_PaladinForever_SafeUnitRange
+
+-- 安全读「8 码内敌对目标数」：抛错 / 读不到一律退回 1（= 单体链，仍会亮色块）。
+--   ★ 这个数只决定走多目标链还是单体链，两条链都能点亮；
+--     读不到时选单体链更保守，绝不返回「阻断」语义。
+-- 安全读「玩家是否在战斗中」：secret / 抛错一律当「在战斗中」（不阻断循环）。
+--   ★ 为什么默认 true：这个值在循环里只用于「脱战才做的事」（补印、开怪平砍、
+--     状态机清零）。读不到时若当 false，就会跳过补印 / 停掉战斗逻辑 ——
+--     多目标混战时恰好最容易读到 secret，那正是「一群怪不亮色块」的场景。
+function WR_PaladinForever_PlayerInCombat()
+    if UnitAffectingCombat == nil then return true end
+    local ok, v = pcall(UnitAffectingCombat, "player")
+    if not ok then return true end
+    -- secret / 不可读 → 当「在战斗中」（不阻断）；明确 false → 脱战。
+    if v == nil then return false end
+    local b = WR_PaladinForever_SafeBool(v)
+    if b == nil then return true end
+    return b
+end
+_G.WR_PaladinForever_PlayerInCombat = WR_PaladinForever_PlayerInCombat
+
+function WR_PaladinForever_SafeRangeHarmCount(range)
+    if WR_GetRangeHarmUnitCount == nil then return 1 end
+    local ok, v = pcall(WR_GetRangeHarmUnitCount, range)
+    if not ok then return 1 end
+    if WR_PaladinForever_IsSecret(v) then return 1 end
+    local okN, n = pcall(tonumber, v)
+    if not okN or type(n) ~= "number" then return 1 end
+    if n < 0 then return 1 end
+    return n
+end
+_G.WR_PaladinForever_SafeRangeHarmCount = WR_PaladinForever_SafeRangeHarmCount
 
 function WR_PaladinForever_HammerRankIDs()
     local ids = { 24275, 24274, 24239 }   -- 愤怒之锤 Rank1/2/3（Forever DB：44/52/60 级）
@@ -909,7 +1013,8 @@ function WR_PaladinForever_LightSealToggleStep(mainSeal, mainSealSlot)
     --   切 buff 圣印的唯一目的是「马上打一发审判挂 debuff」。目标不在审判射程（10 码）内时
     --   这一发根本打不出去，切过去只会白顶掉常驻圣印 + 白烧一次切印的蓝，零收益。
     --   ★ 只拦「新点火」（phase 为 nil 或 0）；已进入 phase 1/2/3/4 的流程照常收尾。
-    if not UnitAffectingCombat("player") then
+    -- ★ 四十三次修复：secret 安全版（读不到按「在战斗中」，不误清阶段）。
+    if not WR_PaladinForever_PlayerInCombat() then
         WR_PaladinForever_ResetLightSealState()
         return false
     end
@@ -1248,7 +1353,7 @@ function WR_PaladinForever_CrusaderSealToggleStep(mainSeal, mainSealSlot)
         return false
     end
     -- 脱战不干预：保留开关，但清空阶段，进战后从「需要十字军」重新开始
-    if not UnitAffectingCombat("player") then
+    if not WR_PaladinForever_PlayerInCombat() then
         WR_PaladinForever_ResetCrusaderSealState()
         return false
     end
@@ -1581,7 +1686,7 @@ function WR_PaladinForever_WisdomJudgementToggleStep(mainSeal, mainSealSlot)
         return false
     end
     -- 脱战不干预：保留开关，但清空阶段，进战后从「需要智慧」重新开始
-    if not UnitAffectingCombat("player") then
+    if not WR_PaladinForever_PlayerInCombat() then
         WR_PaladinForever_ResetWisdomJudgementState()
         return false
     end
@@ -2240,7 +2345,7 @@ function WR_PaladinForever_ProtGlobalProtectionStep()
     local threshold = WR_PaladinForever_ProtGlobalProtectionThreshold()
     if not threshold then return false end
     -- 自动保护只在战斗中生效：脱战低血不浪费 5 分钟保护之手 CD（鼠标指向预读仍走 FH_ZZBH）。
-    if type(UnitAffectingCombat) == "function" and not UnitAffectingCombat("player") then return false end
+    if not WR_PaladinForever_PlayerInCombat() then return false end
     if not WR_PaladinForever_SpellKnown("保护之手") then return false end
     -- ★ 2026-11-18：去掉 GlobalCooldown=true（同上：全局 GCD 是审判剩余冷却，
     --   传 true 等于「审判不在 CD 才允许保护之手」，会让全局保护几乎永不触发）。
@@ -2336,7 +2441,8 @@ function WR_PaladinForeverProt()
     if WR_PaladinForever_RefreshSealPrompt() then return true end
 
     -- ★ 进战斗标记（只作为「确实缺印时立刻补」的加速开关，见下方 sealState 判定）
-    local inCombatNow = UnitAffectingCombat("player")
+    -- ★ 四十三次修复：裸调用在 secret 上下文会抛错 → 整 tick 不亮；改走安全版。
+    local inCombatNow = WR_PaladinForever_PlayerInCombat()
     if inCombatNow and not WR_PaladinForever_WasInCombat then
         WR_PaladinForever_ForceSealAtCombat = true
         -- ★ 记下进战时刻：起手 3 秒内审判若就绪，优先打审判（防骑起手仇恨）
@@ -2400,9 +2506,17 @@ function WR_PaladinForeverProt()
     PlayerHP = WR_GetUnitHP("player")
     PlayerMP = WR_GetUnitMP("player")
     PlayerMove = WR_PlayerMove()
-    TargetRange = WR_UnitRange("target")
-    TargetInCombat = WR_UnitInCombat("target")
-    UnitCount8 = WR_GetRangeHarmUnitCount(8)
+    -- ★★★ 2026-11-21 四十三次修复：三处取数全部改成「抛错 / secret 不致命」的安全版。
+    --   · TargetRange：WR_UnitRange 内部 `guid == nil` 在 secret GUID 上会抛错，
+    --     而它就在循环开头 —— 一次抛错整 tick 不亮；
+    --   · TargetInCombat：不再用 WR_UnitInCombat（它混了怪物屏蔽 / 无敌 Buff /
+    --     裸 secret 比较三条与「在不在战斗」无关的否决，多目标时几乎必然判 false），
+    --     改用专用门 ProtTargetEngaged（存在 + 可攻击 + 非尸体 + 非玩家）；
+    --   · UnitCount8：WR_GetRangeHarmUnitCount 会遍历 40 个 nameplate 并做大量
+    --     裸比较，抛错时退回 1（单体链），绝不因计数失败而阻断点亮。
+    TargetRange = WR_PaladinForever_SafeUnitRange("target")
+    TargetInCombat = WR_PaladinForever_ProtTargetEngaged("target")
+    UnitCount8 = WR_PaladinForever_SafeRangeHarmCount(8)
 
     -- ★★ 2026-11-11：原「14.5 单体循环起手」整段已删除（用户口径：「删除单体循环」）。
     --   原逻辑为「勾选单体 → 十字军圣印 → 审判 → 切回常驻圣印」的一次性起手；
@@ -2762,7 +2876,7 @@ function WR_PaladinForeverProt()
     if autoAttackWanted then
         -- ★ 开怪前（脱战）优先提示平砍：这时没有别的技能可打。
         --   战斗中不在这里 return，留到所有技能环节之后再兜底（见函数末尾第 15 段）。
-        if not UnitAffectingCombat("player") then
+        if not WR_PaladinForever_PlayerInCombat() then
             if WR_ColorFrame_ShowSkill("攻击", 15) then
                 WR_PaladinForever_MarkPrompt("攻击", 15)
                 WR_PaladinForever_HideSkillLater("攻击", 15, 1.0)
@@ -2776,7 +2890,33 @@ function WR_PaladinForeverProt()
     --      它不在 CD 的时候审判仍会正常轮转，不存在「审判被完全饿死」。
 
     -- 5. 战斗门（圣印在门之前处理，避免目标未进战斗时补不了印）
-    if not (UnitAffectingCombat("player") and TargetInCombat) then return false end
+    -- ★★★ 2026-11-21 四十三次修复：两道门都改成 secret 安全口径。
+    --   旧写法 `UnitAffectingCombat("player") and TargetInCombat` 有两个坑：
+    --   ① UnitAffectingCombat 在受限上下文可能返回 secret boolean，裸真值判断
+    --      拿不到「确认 true」→ 战斗中被判成「没进战斗」→ 整条循环 return false；
+    --   ② TargetInCombat 原本来自 WR_UnitInCombat（含怪物屏蔽 / 无敌 Buff 否决），
+    --      拉一群小怪时当前目标必然被屏蔽表拦下 → 整条循环一个色块都不亮。
+    --   现在：玩家战斗状态只采信「确认 false」；目标侧只问「值不值得打」。
+    --   ★★★ 四十三次修复补强：目标「明确不存在」时不阻断主循环。
+    --     神圣之盾 / 正义之怒 / 圣印这些自身技能不需要敌方目标，旧写法把它们
+    --     和「对怪输出」绑在同一个门上，一旦目标没了（小怪被队友拉走 / 目标死亡
+    --     瞬间 / 切目标空窗）整条循环连自身 Buff 都不补。现在门只回答
+    --     「要不要继续跑主循环」：玩家在战斗 + （目标不存在 或 目标值得打）；
+    --     对怪技能各自有 CanHitTarget 门，不会空放。
+    local playerFighting = true
+    if UnitAffectingCombat ~= nil then
+        local okPC, pInC = pcall(UnitAffectingCombat, "player")
+        if okPC and WR_PaladinForever_SafeBool(pInC) == false then playerFighting = false end
+    end
+    local targetConfirmedAbsent = false
+    if UnitExists ~= nil then
+        local okTE, tExists = pcall(UnitExists, "target")
+        if okTE and WR_PaladinForever_SafeBool(tExists) == false then
+            targetConfirmedAbsent = true
+        end
+    end
+    local gateTargetOK = TargetInCombat or targetConfirmedAbsent
+    if not (playerFighting and gateTargetOK) then return false end
 
     -- 6. 主循环调度：「谁 CD 好了先打谁」
     --   · 审判：基础 CD 10 秒，点「强化审判」2/2 后为 8 秒（运行时探测，见 GetJudgeCooldown）；

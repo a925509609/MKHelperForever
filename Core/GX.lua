@@ -3,7 +3,7 @@
 -- ==========================================
 
 -- 当前版本号（用于显示和哈希校验）
-local CurrentVersion = "2026-11-21"
+local CurrentVersion = "2026-11-22"
 
 -- 销售标识（防盗版标记）
 local _GxSaleTag = "9"
@@ -15,6 +15,103 @@ local FontSize = 16
 -- 更新日志正文（按时间倒序排列）
 -- ==========================================
 local UpdateContent = [[
+【牧师】2026-11-22（真言术：盾在小队战斗中不上盾：UnitHealth 恒 secret 导致 80% 阈值永远判不到）
+- 用户口径：「牧师设置了套盾的滑块后，小队战斗中有人掉血到设置的滑块没有上盾」。
+- 真机 /script 实证：本服 UnitHealth / UnitHealthMax / UnitHealthPercent **脱战也全部是 secret**
+  （issecretvalue=true；UnitHealth("party1")/UnitHealthMax("party1") 直接相除抛
+  "attempt to perform arithmetic on a secret number value"），所以
+  Forever_CombatHealth 的「脱战精确快照」永远拿不到 maxHp，maxKnown 恒为 false；
+  战斗中只能靠 UNIT_HEALTH 压力估算。旧压力档位 1 次→85%：目标被一发大伤害从 100%
+  打到 30% 只产生 1 次 UNIT_HEALTH，估算仍 85%，高于真言术：盾默认 80% → ShieldStep
+  永远选不到人（表现为掉到滑块以下也不上盾）。
+- 修法①（Core/Forever_CombatHealth.lua）：压力档位 1 次→78%（低于默认 80 盾阈值）、
+  2 次→60%、3 次以上→40%，让单次大掉血就能进入盾/治疗判定。
+- 修法②（Core/Forever_Compat.lua）：WR_Forever_AuraPresence 的 isUp 把 API 返回
+  false 也判为「无光环」（旧实现 false ~= nil 被当成「有盾」→ 永远不选人）。
+- 修法③（Core/Forever_Compat.lua）：盾的手动施放归属改为在施放瞬间把焦点解析成
+  partyN/raidN/player 真实 token 再记账；旧实现记在伪键 ["focus"] 上，焦点一换，
+  新焦点就会继承上一发盾的 30 秒「已有盾」记录 → 小队里那个掉血队友被跳过。
+- 修法④（Priest/Priest_Forever_Discipline.lua）：黑暗献祭加种族硬门，只有亡灵（Scourge）
+  才走该步；旧逻辑在巨魔/人类等牧师上可能因 GetSpellInfo 解析到技能名而点亮 197
+  并 return true，整条治疗链（含盾）被卡在它前面。
+- 验证：test_forever_combat_heal_e2e.py 新增 H1/H2（单次掉血估算 0.78 → ShieldStep 点亮
+  真言术：盾 59）全绿；test_priest_shield_aura_multichannel.py 新增 D3c/D3d（手动盾按
+  施放瞬间焦点归属、换焦点不继承）48/48 通过；牧师全家族夹具通过；全量 Lua 语法 216 文件 0 错。
+【防骑】2026-11-22（清洁术战斗中名字轮询：GetAuraDataBySpellName 默认 HELPFUL，查减益必须显式 HARMFUL）
+- 用户口径：「帮我检查防骑的清洁术，现在可以在战斗中使用了吗」。
+- 审计发现（真机「名称轮询=nil」的结构性原因）：CleanseAuraUpByName 把
+  GetPlayerAuraBySpellName / GetUnitAuraBySpellName / GetAuraDataBySpellName 混在同一个 or 里：
+  ① 前两个不是标准 API（wiki 无 GetPlayerAuraBySpellName / GetUnitAuraBySpellName 页面）；
+  ② 标准 API GetAuraDataBySpellName(unit, name [, filter]) 的 filter 默认值是 HELPFUL，
+     旧调用不带 filter → 只查增益栏，永远找不到中毒 / 疾病 / 魔法；
+  ③ player 分支退回 GetAuraDataBySpellName 时还少传 unit 参数（fnP(name) 形态）。
+  结果：名字族轮询这条唯一不依赖 spellID 的通道在真机恒 miss。
+- 修法（Paladin/Paladin_Forever.lua）：按 API 真身拆开探测；GetAuraDataBySpellName 固定传 "HARMFUL"；
+  非标准名字 API 先试带 filter 再退回原签名。
+- 验证：新增 .workbuddy/test_paladin_cleanse_combat_ready.py（29 项：冷启动建库 / 未知毒 ID /
+  秘密光环 / 正负对照 / 白名单直查 / 名字轮询 HARMFUL）全绿；清洁术家族 34 套夹具全绿；
+  圣骑士家族夹具全绿；全量 Lua 语法 216 文件 0 错。
+【面板】2026-11-22（面板构建健壮性审计：CB 按钮 / 缺行列 / tooltip 空值 / 右键与父开关透传）
+- 用户口径：「审查插件面板bug问题」。
+- 根因（都属于「配置项一写错，整块面板就建不出来 / 控件看不见点不到」的结构性缺陷）：
+  ① CB 列表不支持 isButton：战士防护的「爆发全开 / 全关 / 切换」三个按钮写在 CB 里，
+     被当成图标项走 CreateCheckbox —— IconID=nil / row=nil，进入 WR_LayoutTalentCheckboxes
+     的 table.sort 时触发「attempt to compare nil with number」，整块面板（含菜单区）中断；
+  ② CB 项缺 row/column 同样会在 table.sort 抛错，整个专精面板打不开；
+  ③ CreateCheckbox / CreateMenuSlider 的 tooltip 直接字符串拼接 config.tooltipText，
+     开关漏写 tooltipText 时鼠标一放上去就「attempt to concatenate a nil value」；
+  ④ CB 按钮行未计入 menuRegionH → 按钮落到菜单区之外被图标区盖住（点不到）；
+     也未并入 menuWidgets →「设置」分区折叠时不跟着隐藏；
+  ⑤ CB 的 onRightClick / requiresVariable 字段未透传 → CB 开关右键「额外条件」全部失效、
+     子项勾选不会自动打开父总开关。
+- 修法（Core/UI_Config.lua）：
+  ① CreateTalentFrame 的 CB 循环支持 isButton：渲染为「标签 + UIPanelButtonTemplate 按钮」的
+     菜单行，不占图标格；按钮行同时计入 Frame.dmCount 并并入 menuWidgets（位置 / 折叠都正确）；
+  ② 缺 row/column 的 CB 项提前拦掉并只告警一次，不再让整块面板崩；
+  ③ CreateCheckbox / CreateMenuSlider 的 tooltip 先归一成字符串再拼接，缺 tooltip 不再崩；
+  ④ onRightClick / requiresVariable 透传给 CreateCheckbox，CB 右键与父开关逻辑恢复。
+- 验证：新增夹具 test_panel_build_robustness.py（A~E 共 14 条：CB 按钮可构建 / 按钮不进图标网格 /
+  菜单行数与折叠 / 缺行列跳过 / 缺 tooltip 悬停不崩 / 右键触发 / requiresVariable 自动开父开关）全绿；
+  全量 Lua 语法 216 文件 0 错；全量夹具仅既有 4 个 mage/warlock 夹具失败（与本轮无关）。
+【防骑】2026-11-21（打一群小怪时不亮色块：战斗门混进了「切目标」的否决）
+- 用户口径：「防骑在打多个红衣豪侠的时候，不亮色块打循环，是什么情况」。
+- 根因：防护循环第 5 段的战斗门是
+    if not (UnitAffectingCombat("player") and TargetInCombat) then return false end
+  而 TargetInCombat 取自 WR_UnitInCombat("target") —— 那个函数的用途是
+  「多线 / 切目标时这个目标值不值得切过去」，里面混了三条与「在不在战斗」
+  完全无关的否决，任何一条命中，整条防护循环在第一道门就退出（一个色块都不亮）：
+  ① WR_IsDamageBlocked → IsMonsterBlocked(name,"target")：WCL 怪物屏蔽表里
+     PHASES 的副本小怪默认 target=true（默认排除）。只要开着「启用怪物屏蔽」，
+     当前目标是小怪时这里直接 false —— 多目标场景当前目标几乎必然是小怪；
+  ② WR_Invincible(Unit)：目标身上挂着「神圣屏障 / 灵魂护甲 / 虚空之盾 /
+     铁树皮盾 …」这类无敌类 Buff（红衣系小怪常见）→ 判「不值得打」；
+  ③ 裸比较：UnitIsDead / UnitIsPlayer / UnitAffectingCombat /
+     UnitThreatSituation(...) ~= nil / WR_GetUnitHP(Unit) < 1 全都没有 secret
+     收敛。受限上下文里这些接口返回 secret 时直接抛错 → 整个 tick 被看门狗吞掉。
+  单目标 / 木桩不会踩到这三条，所以只有「一群怪」才复现。
+- 修法（Paladin/Paladin_Forever_Prot.lua）：
+  ① 新增 WR_PaladinForever_ProtTargetEngaged：只回答「这目标现在值得打吗」
+     （存在 + 可攻击 + 非尸体 + 非玩家）。屏蔽表 / 无敌 Buff / 仇恨状态一律不参与
+     —— 它们属于「切目标」决策，不属于「能不能开始打」。
+  ② 新增 WR_PaladinForever_SafeUnitRange / SafeRangeHarmCount：距离与目标数
+     全部 pcall + secret 收敛（抛错 → 999 / 退回 1），一次抛错不再打死整条循环。
+  ③ 新增 WR_PaladinForever_PlayerInCombat：玩家战斗状态 secret / 抛错一律按
+     「在战斗中」处理（读不到就当脱战会误清圣印阶段、停掉战斗逻辑）。
+  ④ 战斗门补强：目标「明确不存在」时不再阻断主循环 —— 神圣之盾 / 正义之怒 /
+     圣印这些自身技能不需要敌方目标，对怪技能各自有 CanHitTarget 门，不会空放。
+  ⑤ 三个圣印状态机（光明 / 十字军审判 / 智慧审判）与全局保护步的裸
+     UnitAffectingCombat 调用统一改走 PlayerInCombat。
+- 修法（Paladin/Paladin_Forever.lua）：
+  ⑥ 新增全局 WR_PaladinForever_SafeBoolForGate（secret 安全布尔收敛，
+     secret 检测排在 type()=="boolean" 之前；nil = 明确没有 → false）。
+  ⑦ TargetCastable / InSpellRange 改 secret 安全：只采信「确认 false」才否决，
+     secret / 抛错 / 读不到一律放行（与射程 999 同口径）。
+  ⑧ 去掉全部 type(x)=="function" 的 API 存在性守卫 —— 兼容层 / 夹具里这些全局
+     可能是可调用 userdata，type 守卫会让整段静默跳过（夹具实证：无目标时
+     照样点亮制裁之锤）。统一改成 ~= nil + pcall。
+- 验证：新增夹具 test_paladin_prot_aoe_combat_gate.py（P/C/R/E 共 18 条，含
+  屏蔽表命中、无敌 Buff、secret boolean、抛错、目标数、完整循环）全绿；
+  圣骑士家族 24 套夹具全绿；全量 Lua 语法 215 文件全通过。
 【防骑】2026-11-21（清洁术战斗中不驱散：判型配额死锁 —— 空 ID 烧光判型预算）
 - 用户口径：「防骑战斗中依旧没有使用清洁术驱散这个中毒」。
 - 真机 /FH_QJS_DEBUG 实证（10:09，战斗中，player/target 都中着毒）：

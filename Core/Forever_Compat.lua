@@ -2210,11 +2210,16 @@ _G.WR_Forever_HideRacialBurst = WR_Forever_HideRacialBurst
 --   filter ："HELPFUL" / "HARMFUL"（经典分支与 GetAuraDataBySpellName 用）
 function WR_Forever_AuraPresence(unit, name, ids, filter)
     if type(unit) ~= "string" or unit == "" then return nil end
-    -- secret 表的 `obj == nil` 本身也可能抛 → 比较也包 pcall
+    -- secret 表的 `obj == nil` 本身也可能抛 → 比较也包 pcall。
+    -- ★★★ 2026-11-22：false 必须算「没有」。少数客户端 API（以及私服兼容层）
+    --   查不到光环时返回 false 而不是 nil；旧实现 `obj ~= nil` 把 false 当成
+    --   「光环存在」→ 每个单位都被判成有盾 → ShieldStep 永远不选人。
     local function isUp(obj)
-        local ok, isNil = pcall(function() return obj == nil end)
-        if not ok then return nil end
+        local okNil, isNil = pcall(function() return obj == nil end)
+        if not okNil then return nil end
         if isNil then return nil end
+        local okFalse, isFalse = pcall(function() return obj == false end)
+        if okFalse and isFalse then return nil end
         return true
     end
     local cu = (type(C_UnitAuras) == "table") and C_UnitAuras or nil
@@ -2324,9 +2329,50 @@ end
 -- 归属两条路（都不依赖事件首参语义）：
 --   ① 提示归属：我们刚给该单位点亮过盾（3 秒内），随后读到施放成功 → 就是它；
 --   ② 焦点归属：宏 59/50/60/61 全是 [@focus] 形态 → 没有提示记录时（手动施放），
---      盾必然落在当前焦点上。
+--      盾必然落在施放瞬间的焦点单位上。
+-- ★★★ 2026-11-22：焦点归属必须**在施放瞬间解析成真实单位 token**再记账。
+--   旧实现把记录写在 WR_Forever_ShieldConfirmed["focus"] 这个伪键上，查询时再用
+--   当前焦点动态解释：只要之后焦点切到某个掉血队友，那个队友就会继承上一发
+--   手动盾的「30 秒有盾」记录 → ShieldStep 判定「已有盾」跳过 → 表现正是
+--   「小队战斗中有人掉到滑块以下却一直不上盾」。焦点换了，盾不在新焦点身上。
+--   现在解析出 partyN/raidN/player 后就写真实 token；解析不到（焦点不是队伍单位）
+--   就不记账 —— 宁可多补一次盾，也不能把别人身上的盾记到新焦点头上。
 WR_Forever_ShieldConfirmed = WR_Forever_ShieldConfirmed or {}
 WR_Forever_ShieldCastSeenAt = WR_Forever_ShieldCastSeenAt or 0
+
+local function WR_Forever_ResolveFocusUnit()
+    if type(UnitExists) ~= "function" or type(UnitIsUnit) ~= "function" then return nil end
+    local okF, has = pcall(UnitExists, "focus")
+    if not okF then return nil end
+    local okHas, hasTrue = pcall(function() return has == true end)
+    if not okHas or not hasTrue then return nil end
+    local function same(u)
+        local ok, yes = pcall(UnitIsUnit, "focus", u)
+        if not ok then return false end
+        local okB, isTrue = pcall(function() return yes == true end)
+        return okB and isTrue
+    end
+    if same("player") then return "player" end
+    local party = 0
+    if type(GetNumPartyMembers) == "function" then
+        local okP, n = pcall(GetNumPartyMembers)
+        if okP and type(n) == "number" then party = n end
+    end
+    for i = 1, math.min(party, 4) do
+        local u = "party" .. i
+        if same(u) then return u end
+    end
+    local raid = 0
+    if type(GetNumRaidMembers) == "function" then
+        local okR, n = pcall(GetNumRaidMembers)
+        if okR and type(n) == "number" then raid = n end
+    end
+    for i = 1, math.min(raid, 40) do
+        local u = "raid" .. i
+        if same(u) then return u end
+    end
+    return nil
+end
 
 local function WR_Forever_ShieldConsumeCast()
     local castAt = WR_Forever_ShieldCastAt()
@@ -2339,24 +2385,15 @@ local function WR_Forever_ShieldConsumeCast()
         WR_Forever_ShieldConfirmed[pu] = castAt
         return
     end
-    if type(UnitExists) == "function" then
-        local okF, has = pcall(UnitExists, "focus")
-        if okF and has == true then
-            WR_Forever_ShieldConfirmed["focus"] = castAt
-        end
+    local focusUnit = WR_Forever_ResolveFocusUnit()
+    if focusUnit then
+        WR_Forever_ShieldConfirmed[focusUnit] = castAt
     end
 end
 
 local function WR_Forever_ShieldConfirmedUp(unit)
     local now = GetTime()
     local at = WR_Forever_ShieldConfirmed[unit]
-    if type(at) ~= "number" and unit ~= "focus" then
-        local fa = WR_Forever_ShieldConfirmed["focus"]
-        if type(fa) == "number" and type(UnitIsUnit) == "function" then
-            local okU, same = pcall(UnitIsUnit, "focus", unit)
-            if okU and same == true then at = fa end
-        end
-    end
     if type(at) ~= "number" then return nil end
     if (WR_Forever_SHIELD_DURATION - (now - at)) > 0 then return true end
     WR_Forever_ShieldConfirmed[unit] = nil

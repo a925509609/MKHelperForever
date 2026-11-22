@@ -637,8 +637,20 @@ function PD.SelfPotion()
 end
 
 -- 黑暗献祭：亡灵牧师种族技能，15 秒扣血换法力；血量高于拉条（安全下限）且法力低于80%时使用
+-- ★★★ 2026-11-22：先做种族硬门。WR_Forever_SpellLearned 依赖 WR_ResolveSpellID，
+--   而后者会走 GetSpellInfo(name) 全局法术库 —— 客户端里存在「黑暗献祭」这个名字
+--   并不代表当前角色（巨魔/人类/暗夜等）学会了它。旧逻辑没有种族门，私服
+--   WR_SpellUsable 又可能对未学会技能返回 true → 每 tick 点亮 197 色块并 return true，
+--   主循环永远停在黑暗献祭步，后面的真言术：盾/治疗一步都轮不到。
+--   亡灵（Scourge）以外的牧师直接跳过本步，不查询、不点亮、不阻塞治疗链。
 function PD.DarkSacrificeStep()
     if not PD.InCombat then return false end
+    if type(WR_Forever_PlayerRace) == "function" then
+        local okRace, race = pcall(WR_Forever_PlayerRace)
+        if okRace and type(race) == "string" and race ~= "" and race ~= "Scourge" then
+            return false
+        end
+    end
     local threshold = PD.Val("JL_HZ", 30)
     if threshold <= 0 then return false end
     if PD.HP("player") < threshold / 100 then return false end
@@ -656,6 +668,54 @@ function PD.DarkSacrificeStep()
     if mpPct > 0.80 then return false end
     if not PD.CanCast("黑暗献祭") then return false end
     return PD.Show("黑暗献祭", 197)
+end
+
+-- ============================================================
+-- 4. 自身增益维持 / 独立功能模块 (痛 / 魔杖)
+-- ============================================================
+
+-- ★★★ 2026-11-22：独立功能模块实现
+-- 1. 维持痛：目标无痛且开启开关时点亮，优先级高于魔杖
+function PD.PainMaintainStep()
+    if not PD.On("MS_AUTO_TONG", false) then return false end
+    if not PD.InCombat then return false end
+    
+    local target = "target"
+    if not PD.IsFriend(target) and not PD.IsDead(target) then
+        -- 检查目标是否已有「暗言术：痛」
+        if type(WR_Forever_AuraPresence) == "function" then
+            local ok, up = pcall(WR_Forever_AuraPresence, target, "暗言术：痛")
+            if ok and up == true then return false end
+        else
+            if PD.BuffRemain(target, "暗言术：痛") > 0 then return false end
+        end
+        
+        if PD.CanCast("暗言术：痛") then
+            return PD.Show("暗言术：痛", 136207)
+        end
+    end
+    return false
+end
+
+-- 2. 丢魔杖：选中可攻击目标且开启开关时点亮
+function PD.WandStep()
+    if not PD.On("MS_AUTO_WAND", false) then return false end
+    if not PD.InCombat then return false end
+
+    local target = "target"
+    if not PD.IsFriend(target) and not PD.IsDead(target) then
+        -- 检查是否正在丢魔杖（通过 API 或 状态判断）
+        -- 在 1.60/Forever 版本中，丢魔杖通常是通过 CastSpellByName("魔杖") 或特定 ID
+        -- 这里通过 WR_IsWanding (兼容层) 或 检查当前施法状态判断
+        if type(WR_IsWanding) == "function" then
+            local ok, wanding = pcall(WR_IsWanding, target)
+            if ok and wanding == true then return false end
+        end
+
+        -- 点亮魔杖色块 (假设 ID 135894 为魔杖通用色块)
+        return PD.Show("魔杖", 135894)
+    end
+    return false
 end
 
 -- ============================================================
@@ -1136,8 +1196,13 @@ function WR_PriestForeverDiscipline()
     -- 脱战：只维持自身 BUFF；防ADD=是 时不进入治疗
     if not PD.InCombat then
         if PD.BuffStep() then return true end
+        if PD.ShieldStep() then return true end
         if PD.Val("JL_FADD", 1) == 1 then return false end
     end
+
+    -- ★ 2026-11-22：输出/功能模块优先 (痛 > 魔杖)
+    if PD.PainMaintainStep() then return true end
+    if PD.WandStep() then return true end
 
     if PD.SelfPotion() then return true end
     if PD.DarkSacrificeStep() then return true end

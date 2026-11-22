@@ -259,6 +259,8 @@ Priest_Menu = {
             { row = 8, column = 4, IconID = 136149, text = "|cffFFFFFF卡CD|r", tooltipText = "|cff00adf0暗言术：灭|r CD 转好即放（不判断血量，可能反伤自身）", saveVariable = "MS_AY_MIE_CD", defaultState = false },
             -- ★ 自动切目标开关
             { row = 9, column = 1, IconID = 132293, text = "|cffFFFFFF切目标|r", tooltipText = "开启后，自动切换到最近的可攻击目标", saveVariable = "MS_TAB", defaultState = true },
+            { row = 9, column = 2, IconID = 135894, text = "|cffFFFFFF自动|r", tooltipText = "自动使用|cff00adf0魔杖攻击|r（选中目标 $\rightarrow$ 丢魔杖）", saveVariable = "MS_AUTO_WAND", defaultState = false },
+            { row = 9, column = 3, IconID = 136207, text = "|cffFFFFFF自动|r", tooltipText = "自动维持|cff00adf0暗言术：痛|r（目标无痛时自动补痛）", saveVariable = "MS_AUTO_TONG", defaultState = false },
         },
     },
 }

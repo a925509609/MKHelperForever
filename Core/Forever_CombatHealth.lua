@@ -170,12 +170,20 @@ function WR_CombatHealth_GetPct(unit)
     local pct = rec.pct or 1
     -- 没配上 UNIT_COMBAT 的 UNIT_HEALTH 事件 = 有看不到数值的血量变化。
     -- 对治疗而言宁可多刷，不放过连续掉血的目标；用压力上限逐步压低估算。
+    -- ★★★ 2026-11-22：本服 UnitHealth / UnitHealthMax / UnitHealthPercent 即使
+    --   脱战也全部是 secret（真机 /script 实证：issecretvalue=true，任何算术都抛
+    --   "attempt to perform arithmetic on a secret number value"）。因此
+    --   WR_CombatHealth_RefreshExact 永远不会成功，maxKnown 恒为 false，战斗中
+    --   只能靠 UNIT_HEALTH 压力估算。旧档位 1 次→85% 高于真言术：盾默认 80%
+    --   阈值：目标被一发大伤害从 100% 打到 30% 时只产生 1 次 UNIT_HEALTH，
+    --   估算仍是 85% → 盾一步永远选不到人，表现就是「掉血到滑块了却不上盾」。
+    --   把首档压到 78%（刚好低于 80 盾阈值），持续掉血再 60% / 40%。
     if count >= 3 then
-        pct = math.min(pct, 0.45)
+        pct = math.min(pct, 0.40)
     elseif count == 2 then
-        pct = math.min(pct, 0.65)
+        pct = math.min(pct, 0.60)
     elseif count == 1 then
-        pct = math.min(pct, 0.85)
+        pct = math.min(pct, 0.78)
     end
     if pct < 0 then pct = 0 end
     if pct > 1 then pct = 1 end
