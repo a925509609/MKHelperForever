@@ -433,6 +433,13 @@ function WD.DotStep()
     if WR_CanDot ~= nil and not WR_CanDot("target") then return false end
     if WR_IsBlacklisted ~= nil and WR_IsBlacklisted("target") then return false end
     local T = TargetDeathTime or 0
+    -- ★ 2026-11-23 移植：DoT 排程层（光环读不到时按回执 + 名义时长补放）
+    local P = WR_WarlockPort
+    local usePort = (P ~= nil and P.SpecOn ~= nil and P.SpecOn("恶魔学识"))
+    local function needRefresh(name)
+        if usePort then return P.NeedRefresh(name) end
+        return WR_GetUnitDebuffTime("target", name, true) == 0
+    end
 
     local dts = {
         { on = "SS_EM_DOT_FSS",  ttd = "SS_EM_DOT_FSS_TTD",  dft = 6, name = "腐蚀术",   slot = 41 },  -- 41=SHIFT-F1 本体宏（槽14 是焦点宏，勿用于当前目标）
@@ -444,11 +451,14 @@ function WD.DotStep()
             local need = WD.Val(d.ttd, d.dft)
             if (need <= 0 or T > need)
                and (d.talent ~= true or WD.SpellKnown(d.name))
-               and WR_GetUnitDebuffTime("target", d.name, true) == 0
+               and needRefresh(d.name)
                and WR_SpellUsable ~= nil then
                 local ok, usable = pcall(WR_SpellUsable, d.name, true)
                 if ok and usable == true then
-                    if WD.Show(d.name, d.slot) then return true end
+                    if WD.Show(d.name, d.slot) then
+                        if usePort then P.NoteShown(d.name) end
+                        return true
+                    end
                 end
             end
         end
@@ -466,11 +476,14 @@ function WD.DotStep()
         local ttdNeed = WD.Val("SS_EM_BANE_TTD", 12)
         if kind == 2 and ttdNeed < 60 then ttdNeed = 60 end   -- 末日灾祸一跳 60 秒
         if (ttdNeed <= 0 or T > ttdNeed)
-           and WR_GetUnitDebuffTime("target", bane, true) == 0
+           and needRefresh(bane)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, bane, true)
             if ok and usable == true then
-                if WD.Show(bane, slot) then return true end
+                if WD.Show(bane, slot) then
+                    if usePort then P.NoteShown(bane) end
+                    return true
+                end
             end
         end
     end
@@ -481,11 +494,14 @@ function WD.DotStep()
         local ttdNeed = WD.Val("SS_EM_CURSE_TTD", 0)
         if (ttdNeed <= 0 or T > ttdNeed)
            and (rec.talent ~= true or WD.SpellKnown(rec.name))
-           and WR_GetUnitDebuffTime("target", rec.name, true) == 0
+           and needRefresh(rec.name)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, rec.name, true)
             if ok and usable == true then
-                if WD.Show(rec.name, rec.slot) then return true end
+                if WD.Show(rec.name, rec.slot) then
+                    if usePort then P.NoteShown(rec.name) end
+                    return true
+                end
             end
         end
     end
@@ -586,7 +602,7 @@ end
 
 -- ============================================================
 -- 16. 主循环：插入 → 自保 → 护甲 → 召唤 → 切目标 → 战斗门 →
---     爆发 → 拉条 → DOT → 读条引导 → 魔杖 → 清扫
+--     吸血 → 灵魂链接 → 宠物 → 爆发 → 拉条 → 增幅 → 起手 → DOT → 夜幕 → 读条 → 魔杖 → 清扫
 -- ============================================================
 function WD.Run()
     WD.InitDefaults()
@@ -596,13 +612,22 @@ function WD.Run()
         if WD.StopGate() then break end
         if WD.InsertStep() then handled = true; break end
         if WD.SelfPreserve() then handled = true; break end
+        -- ★ 2026-11-23 移植：低血吸血 / 分流后吸血
+        if WR_WarlockPort and WR_WarlockPort.DrainStep("恶魔学识") then handled = true; break end
         if WD.ArmorStep() then handled = true; break end
+        -- ★ 灵魂链接：已学 + 宠物活着 + 身上没有才补
+        if WR_WarlockPort and WR_WarlockPort.SoulLinkStep("恶魔学识") then handled = true; break end
         if WD.SummonStep() then handled = true; break end
         if WD.TabStep() then handled = true; break end
         if not WD.CombatGate() then break end
+        if WR_WarlockPort and WR_WarlockPort.PetAttackStep("恶魔学识") then handled = true; break end
         if WD.BurstStep() then handled = true; break end
         if WD.ManaStep() then handled = true; break end
+        -- ★ 诅咒增幅：已学且身上没有增幅、目标在射程内时先补
+        if WR_WarlockPort and WR_WarlockPort.AmplifyStep("恶魔学识") then handled = true; break end
+        if WR_WarlockPort and WR_WarlockPort.OpenerStep("恶魔学识") then handled = true; break end
         if WD.DotStep() then handled = true; break end
+        if WR_WarlockPort and WR_WarlockPort.NightfallStep("恶魔学识") then handled = true; break end
         if WD.CastStep() then handled = true; break end
         if WD.WandStep() then handled = true; break end
     until true
@@ -717,6 +742,31 @@ WD.PopupDefs = {
             { type = "header", text = "- 额外条件" },
             { type = "radio", var = "SS_EM_ARMOR_KIND", default = 1, perRow = 2,
               options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+        },
+    },
+    SS_EM_PORT = {
+        title = "施法排程  功能",
+        width = 440,
+        desc = "无限服战斗中目标光环是保密值（读不到）。排程层用「施法回执 + 名义时长」记 DOT：\n"
+            .. "· 推荐后等施法成功回执才把 DOT 记成已挂上，读条被打断/失败会立刻补回队首；\n"
+            .. "· 读不到光环时按名义时长到期再补，不会每 tick 重复推荐同一个 DOT。\n\n"
+            .. "起手顺序：献祭 → 腐蚀术 → 痛苦/末日灾祸，每一步等回执再推进。\n"
+            .. "夜幕 = 身上有暗影冥思时立刻打瞬发暗影箭（移动中也打）。\n"
+            .. "低血吸血 = 自己血量低于滑条时用吸取生命；「分流后吸血」= 生命分流后 3 秒内接吸取生命。\n"
+            .. "宠物攻击 = 宠物没在打当前目标时推荐动作位 30。\n"
+            .. "灵魂链接 = 已学、宠物活着、身上没有链接时补（动作位 31）。\n"
+            .. "诅咒增幅 = 已学且身上没有增幅时先补（动作位 83），提高下一次灾祸/诅咒效果。\n\n"
+            .. "关掉「施法排程」= 回到旧逻辑（目标光环为 0 就补）。\n"
+            .. "调试：/wlkprt demo",
+        rows = {
+            { type = "check", var = "SS_EM_PORT", label = "施法排程", default = true },
+            { type = "check", var = "SS_EM_OPENER", label = "起手顺序（献祭→腐蚀术→灾祸）", default = true, indent = 18 },
+            { type = "check", var = "SS_EM_NIGHTFALL", label = "夜幕瞬发暗影箭", default = true, indent = 18 },
+            { type = "check", var = "SS_EM_PET_ATK", label = "宠物攻击", default = true, indent = 18 },
+            { type = "cslider", var = "SS_EM_DRAIN", pvar = "SS_EM_DRAIN_HP", pdefault = 40, label = "低血吸血", default = true, suffix = "%", minv = 0, maxv = 100, indent = 18 },
+            { type = "check", var = "SS_EM_TAP_FOLLOW", label = "分流后吸血", default = true, indent = 18 },
+            { type = "check", var = "SS_EM_SOUL_LINK", label = "灵魂链接", default = true, indent = 18 },
+            { type = "check", var = "SS_EM_AMPLIFY", label = "诅咒增幅", default = true, indent = 18 },
         },
     },
 }

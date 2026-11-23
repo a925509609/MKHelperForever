@@ -440,6 +440,14 @@ function WA.DotStep()
     if WR_CanDot ~= nil and not WR_CanDot("target") then return false end
     if WR_IsBlacklisted ~= nil and WR_IsBlacklisted("target") then return false end
     local T = TargetDeathTime or 0
+    -- ★ 2026-11-23 移植：DoT 排程层。开启后「读不到光环」不再当成「不存在」，
+    --   改由施法回执 + 名义时长决定补放时机，避免战斗中每 tick 重推同一个 DOT。
+    local P = WR_WarlockPort
+    local usePort = (P ~= nil and P.SpecOn ~= nil and P.SpecOn("痛苦"))
+    local function needRefresh(name)
+        if usePort then return P.NeedRefresh(name) end
+        return WR_GetUnitDebuffTime("target", name, true) == 0
+    end
 
     local dts = {
         { on = "SS_TK_DOT_FSS",  ttd = "SS_TK_DOT_FSS_TTD",  dft = 6, name = "腐蚀术",   slot = 41 },  -- 41=SHIFT-F1 本体宏（槽14 是焦点宏，勿用于当前目标）
@@ -451,11 +459,14 @@ function WA.DotStep()
             local need = WA.Val(d.ttd, d.dft)
             if (need <= 0 or T > need)
                and (d.talent ~= true or WA.SpellKnown(d.name))
-               and WR_GetUnitDebuffTime("target", d.name, true) == 0
+               and needRefresh(d.name)
                and WR_SpellUsable ~= nil then
                 local ok, usable = pcall(WR_SpellUsable, d.name, true)
                 if ok and usable == true then
-                    if WA.Show(d.name, d.slot) then return true end
+                    if WA.Show(d.name, d.slot) then
+                        if usePort then P.NoteShown(d.name) end
+                        return true
+                    end
                 end
             end
         end
@@ -473,11 +484,14 @@ function WA.DotStep()
         local ttdNeed = WA.Val("SS_TK_BANE_TTD", 12)
         if kind == 2 and ttdNeed < 60 then ttdNeed = 60 end   -- 末日灾祸一跳 60 秒
         if (ttdNeed <= 0 or T > ttdNeed)
-           and WR_GetUnitDebuffTime("target", bane, true) == 0
+           and needRefresh(bane)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, bane, true)
             if ok and usable == true then
-                if WA.Show(bane, slot) then return true end
+                if WA.Show(bane, slot) then
+                    if usePort then P.NoteShown(bane) end
+                    return true
+                end
             end
         end
     end
@@ -488,11 +502,14 @@ function WA.DotStep()
         local ttdNeed = WA.Val("SS_TK_CURSE_TTD", 0)
         if (ttdNeed <= 0 or T > ttdNeed)
            and (rec.talent ~= true or WA.SpellKnown(rec.name))
-           and WR_GetUnitDebuffTime("target", rec.name, true) == 0
+           and needRefresh(rec.name)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, rec.name, true)
             if ok and usable == true then
-                if WA.Show(rec.name, rec.slot) then return true end
+                if WA.Show(rec.name, rec.slot) then
+                    if usePort then P.NoteShown(rec.name) end
+                    return true
+                end
             end
         end
     end
@@ -588,7 +605,7 @@ end
 
 -- ============================================================
 -- 16. 主循环：插入 → 自保 → 护甲 → 召唤 → 切目标 → 战斗门 →
---     爆发 → 拉条 → DOT → 读条引导 → 魔杖 → 清扫
+--     吸血 → 宠物 → 爆发 → 拉条 → 起手 → DOT → 夜幕 → 读条 → 魔杖 → 清扫
 -- ============================================================
 function WA.Run()
     WA.InitDefaults()
@@ -598,13 +615,21 @@ function WA.Run()
         if WA.StopGate() then break end
         if WA.InsertStep() then handled = true; break end
         if WA.SelfPreserve() then handled = true; break end
+        -- ★ 2026-11-23 移植：低血吸血 / 分流后吸血（防御动作排在常规维护之前）
+        if WR_WarlockPort and WR_WarlockPort.DrainStep("痛苦") then handled = true; break end
         if WA.ArmorStep() then handled = true; break end
         if WA.SummonStep() then handled = true; break end
         if WA.TabStep() then handled = true; break end
         if not WA.CombatGate() then break end
+        -- ★ 宠物攻击：宠物没在打当前目标才推荐，同目标 1 秒节流
+        if WR_WarlockPort and WR_WarlockPort.PetAttackStep("痛苦") then handled = true; break end
         if WA.BurstStep() then handled = true; break end
         if WA.ManaStep() then handled = true; break end
+        -- ★ 起手顺序：献祭 → 腐蚀术 → 灾祸，等回执再推进一步
+        if WR_WarlockPort and WR_WarlockPort.OpenerStep("痛苦") then handled = true; break end
         if WA.DotStep() then handled = true; break end
+        -- ★ 夜幕/暗影冥思瞬发暗影箭（移动中也要打）
+        if WR_WarlockPort and WR_WarlockPort.NightfallStep("痛苦") then handled = true; break end
         if WA.CastStep() then handled = true; break end
         if WA.WandStep() then handled = true; break end
     until true
@@ -719,6 +744,29 @@ WA.PopupDefs = {
             { type = "check", var = "SS_TK_ARMOR", label = "护甲", default = true },
             { type = "radio", var = "SS_TK_ARMOR_KIND", default = 2, perRow = 2, indent = 18,
               options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+        },
+    },
+    SS_TK_PORT = {
+        title = "施法排程  功能",
+        width = 430,
+        desc = "无限服战斗中目标光环是保密值（读不到）。排程层用「施法回执 + 名义时长」记 DOT：\n"
+            .. "· 推荐后等施法成功回执才把 DOT 记成已挂上，读条被打断/失败会立刻补回队首；\n"
+            .. "· 读不到光环时按名义时长到期再补，不会每 tick 重复推荐同一个 DOT；\n"
+            .. "· 光环读得到时按真实剩余时间补，快到期才补，不剪断最后一跳。\n\n"
+            .. "起手顺序：献祭 → 腐蚀术 → 痛苦/末日灾祸，每一步等回执再推进；\n"
+            .. "某一步展示 4 次都按不出来会暂停 30 秒，让循环继续走。\n\n"
+            .. "夜幕 = 身上有暗影冥思时立刻打瞬发暗影箭（移动中也打）。\n"
+            .. "低血吸血 = 自己血量低于滑条时用吸取生命；「分流后吸血」= 生命分流后 3 秒内接吸取生命把血吸回来。\n"
+            .. "宠物攻击 = 宠物没在打当前目标时推荐动作位 30。\n\n"
+            .. "关掉「施法排程」= 回到旧逻辑（目标光环为 0 就补）。\n"
+            .. "调试：/wlkprt aff",
+        rows = {
+            { type = "check", var = "SS_TK_PORT", label = "施法排程", default = true },
+            { type = "check", var = "SS_TK_OPENER", label = "起手顺序（献祭→腐蚀术→灾祸）", default = true, indent = 18 },
+            { type = "check", var = "SS_TK_NIGHTFALL", label = "夜幕瞬发暗影箭", default = true, indent = 18 },
+            { type = "check", var = "SS_TK_PET_ATK", label = "宠物攻击", default = true, indent = 18 },
+            { type = "cslider", var = "SS_TK_DRAIN", pvar = "SS_TK_DRAIN_HP", pdefault = 40, label = "低血吸血", default = true, suffix = "%", minv = 0, maxv = 100, indent = 18 },
+            { type = "check", var = "SS_TK_TAP_FOLLOW", label = "分流后吸血", default = true, indent = 18 },
         },
     },
 }

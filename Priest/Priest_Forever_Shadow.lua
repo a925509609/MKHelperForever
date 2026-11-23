@@ -32,10 +32,10 @@ function WR_PriestForeverShadow()
         -- 常亮被 AHK 连按（脱战后还在放技能，一打就又进战斗）。
         if type(WR_HideSkillColorSlot) == "function" then
             local combatSlots = {
-                { "暗言术：痛", 14 }, { "吸血鬼之触", 1 }, { "噬灵疫病", 3 },
+                { "暗言术：痛", 2 }, { "吸血鬼之触", 1 }, { "噬灵疫病", 3 },
                 { "心灵震爆", 4 }, { "暗言术：死", 176 }, { "精神鞭笞", 5 },
                 { "暗影魔", 7 }, { "消散", 11 }, { "吸血鬼的拥抱", 10 },
-                { "沉默", 80 }, { "暗影形态", 8 },
+                { "沉默", 80 }, { "暗影形态", 8 }, { "射击", 198 },
             }
             for i = 1, #combatSlots do
                 pcall(WR_HideSkillColorSlot, combatSlots[i][1], combatSlots[i][2])
@@ -48,10 +48,10 @@ function WR_PriestForeverShadow()
 
     -- ===== 3. 单体核心（仅当在射程）=====
     if inRange then
-        -- 3.1 暗言术：痛（保持）
-        if WR_GetUnitDebuffTime("target", "暗言术：痛") == 0 and WR_SpellUsable("暗言术：痛", true) then
-            if WR_ColorFrame_ShowSkill("暗言术：痛", 14) then return true end
-        end
+        -- 3.1 暗言术：痛
+        -- 痛由 WR_PriestForeverRotation 最前的 WR_PriestPainPriorityStep 统一处理：
+        -- 开关打开且目标缺痛时第一时间亮槽位 2；这里不再重复判定/熄灭，
+        -- 否则会把上一步刚亮的色块在同一 tick 内收掉。
 
         -- 3.2 吸血鬼之触（保持）
         if WR_GetUnitDebuffTime("target", "吸血鬼之触") == 0 and WR_SpellUsable("吸血鬼之触", true) then
@@ -99,5 +99,7 @@ function WR_PriestForeverShadow()
     if WR_Forever_IsSpellKnown and WR_Forever_IsSpellKnown("暗影形态") and WR_SpellUsable("暗影形态", true) then
         if WR_ColorFrame_ShowSkill("暗影形态", 8) then return true end
     end
+
+    -- 魔杖步已集中到 WR_PriestForeverRotation 开头（开关语义：选中目标就丢魔杖）
     return false
 end

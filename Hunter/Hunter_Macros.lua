@@ -92,7 +92,7 @@ local function CreateClassesMacro()
   WR_CreateMacro("ALT-CTRL-SHIFT-F12", "/petstay") -- 89  宝宝待命(不控制模式原地)
   WR_CreateMacro("ALT-CTRL-SHIFT-F10", "/cast 胁迫") -- 90 BM天赋：宠物眩晕+暴击
   WR_CreateMacro("ALT-F1", "/cast [@cursor] 冰冻之箭") -- 91 指向冰冻之箭(备用)
-  WR_CreateMacro("ALT-F2", "/cast 召唤猎鹰") -- 92 BM天赋：主动伤害技能
+  WR_CreateMacro("ALT-F2", "/cast 召唤猎鹰\n/cast 召唤雄鹰") -- 92 BM天赋：主动伤害技能（两个名字都试）
   WR_CreateMacro("ALT-F3", "/cast 狙击") -- 93 MM天赋：远程增伤
   WR_CreateMacro("ALT-F11", "/cast 散射射击") -- 94 MM天赋：短程AoE
   WR_CreateMacro("ALT-F5", "/cast 威慑") -- 95 SV天赋：自保
@@ -112,8 +112,8 @@ local function CreateClassesMacro()
   WR_CreateMacro("ALT-SHIFT-F12", "/cast [@cursor] 照明弹") -- 109 兽王：插入照明弹
   WR_CreateMacro("ALT-SHIFT-F10", "/cast [@cursor] 冰冻陷阱") -- 110 兽王：插入冰冻陷阱
   WR_CreateMacro("ALT-CTRL-SHIFT--", "/cast [@cursor] 爆炸陷阱") -- 111 兽王：插入爆炸陷阱
-  WR_CreateMacro("CTRL-SHIFT--", "") -- 112
-  WR_CreateMacro("ALT-CTRL--", "") -- 113
+  WR_CreateMacro("CTRL-SHIFT--", "/cast 毒蝎钉刺") -- 112 兽王钉刺：毒蝎
+  WR_CreateMacro("ALT-CTRL--", "/cast 蝰蛇钉刺") -- 113 兽王钉刺：蝰蛇
   WR_CreateMacro("ALT-SHIFT--", "") -- 114
     WR_CreateMacro("CTRL--", "/follow target") -- 115
     WR_CreateMacro("SHIFT--", "/focus [@target,exists,nodead]") -- 116
@@ -199,7 +199,7 @@ local function CreateClassesMacro()
   WR_CreateMacro("CTRL-NUMPADMINUS", "") -- 196
   WR_CreateMacro("ALT-NUMPADMINUS", "") -- 197
   WR_CreateMacro("ALT-CTRL-NUMPADPLUS", "") -- 198
-  WR_CreateMacro("CTRL-NUMPADPLUS", "") -- 199
+  WR_CreateMacro("CTRL-NUMPADPLUS", "/stopcasting [nochanneling]\n/stopattack [nochanneling]\n/cast [nochanneling,@target,harm,nodead] !自动射击") -- 199 自动射击转火
   WR_CreateMacro("ALT-NUMPADPLUS", "") -- 200
 end
 
@@ -232,6 +232,11 @@ WR_SkillColor["HUNTER"] = {
     ["爆炸射击"] = 7,
     ["多重射击"] = 20,
     ["瞄准射击"] = 13,
+    ["杀戮射击"] = 5,
+    ["奇美拉射击"] = 14,
+    ["眼镜蛇射击"] = 11,
+    ["稳固射击"] = 12,
+    ["杀戮命令"] = 15,
     ["自动射击"] = 40,
     ["雄鹰守护"] = 1,
     ["蝰蛇守护"] = 34,
@@ -243,6 +248,8 @@ WR_SkillColor["HUNTER"] = {
     ["治疗宠物"] = 31,
     ["召唤宠物"] = 72,
     ["复活宠物"] = 71,
+    ["宠物攻击"] = 21,
+    ["自动射击转火"] = 199,
     ["假死"] = 53,
     ["乱射"] = 37,
     ["冰霜陷阱"] = 2,
@@ -259,6 +266,9 @@ WR_SkillColor["HUNTER"] = {
     -- 无限新天赋主动技能（本次新增，槽位与旋转层共享契约，勿改）
     ["胁迫"] = 90,
     ["召唤猎鹰"] = 92,
+    ["召唤雄鹰"] = 92,
+    ["毒蝎钉刺"] = 112,
+    ["蝰蛇钉刺"] = 113,
     ["狙击"] = 93,
     ["散射射击"] = 94,
     ["威慑"] = 95,

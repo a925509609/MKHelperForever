@@ -61,9 +61,11 @@ Priest_Menu = {
             -- ===== 功能 =====
             { row = 1, column = 1, IconID = 135894, text = "|cffFFFFFF驱散|r", tooltipText = "自动驱散：自己/队友中|cff00adf0魔法|r→驱散魔法；中|cff00adf0疾病|r→驱除疾病。\n与上方「驱散」下拉的禁用/总闸共同生效。", saveVariable = "JL_QS_ON", section = "功能", defaultState = true },
             { row = 1, column = 2, IconID = 136149, text = "|cffFFFFFF暗言术：灭|r", tooltipText = "目标可攻击时使用|cff00adf0暗言术：灭|r（默认关闭，避免反伤）", saveVariable = "JL_AYSHM", section = "功能", defaultState = false },
-            { row = 1, column = 3, IconID = 135987, text = "|cffFFFFFF真言术：韧|r", tooltipText = "维持自己身上的|cff00adf0真言术：韧|r\n|cffaaffaa自动兼容各等级真言术：韧与群体坚韧祷言|r（已挂着就不重复补）。", saveVariable = "JL_ZYSR", section = "功能", defaultState = true },
+            { row = 1, column = 3, IconID = 135987, text = "|cffFFFFFF真言术：韧|r", tooltipText = "维持自己与队友身上的|cff00adf0真言术：韧|r\n|cffaaffaa自动兼容各等级真言术：韧与群体坚韧祷言|r（已挂着就不重复补）。", saveVariable = "JL_ZYSR", section = "功能", defaultState = true },
             { row = 1, column = 4, IconID = 135926, text = "|cffFFFFFF心灵之火|r", tooltipText = "维持自己身上的|cff00adf0心灵之火|r\n|cffaaffaa已挂着就不重复补|r（多通道判定 + 施放记账，兼容低等级写法）。", saveVariable = "JL_XLHZ", section = "功能", defaultState = true },
             { row = 1, column = 5, IconID = "Interface\\Icons\\Spell_Holy_HolySmite", text = "|cffFFFFFF惩击|r", tooltipText = "没有治疗目标时对当前目标使用|cff00adf0惩击|r填充输出", saveVariable = "JL_CJ", section = "功能", defaultState = true },
+            { row = 2, column = 4, IconID = 135894, text = "|cffFFFFFF自动|r", tooltipText = "自动使用|cff00adf0魔杖攻击|r（选中目标 $\rightarrow$ 丢魔杖）", saveVariable = "MS_AUTO_WAND", section = "功能", defaultState = false },
+            { row = 2, column = 5, IconID = 136207, text = "|cffFFFFFF自动|r", tooltipText = "自动维持|cff00adf0暗言术：痛|r（目标无痛且活得过18秒时补痛）", saveVariable = "MS_AUTO_TONG", section = "功能", defaultState = false },
             -- ===== 插入（一次性，放完自关） =====
             { row = 2, column = 1, IconID = 135932, text = "|cffFFFFFF灌注|r", tooltipText = "插入|cff00adf0能量灌注|r（一次性，放完自关）", saveVariable = "JL_CRGNZ", section = "插入", defaultState = false },
             { row = 2, column = 2, IconID = 135981, text = "|cffFFFFFF新星|r", tooltipText = "插入|cff00adf0神圣新星|r（一次性，放完自关）", saveVariable = "JL_CRXX", section = "插入", defaultState = false },
@@ -171,6 +173,8 @@ Priest_Menu = {
             { row = 2, column = 5, IconID = 135737, text = "|cffFFFFFF狂咒|r", tooltipText = "中|cff00adf0狂咒|r后停手(|cff00adf0辛达苟萨|r)", saveVariable = "SS_KZ", defaultState = true },
             { row = 3, column = 1, IconID = 136012, text = "|cffFFFFFF爆发|r", tooltipText = "开启|cff00adf0爆发模式|r，使用|cff00adf0手套附魔|r、|cff00adf0速度药水|r、|cff00adf0饰品|r及|cff00adf0暗影魔|r。", saveVariable = "SS_BF", section = "爆发", defaultState = false },
             { row = 3, column = 2, IconID = 236871, text = "|cffFFFFFF偷药|r", tooltipText = "开启后，爆发期间自动使用速度药水（含DBM倒数提前开）", saveVariable = "SS_TOUYAO", section = "爆发", defaultState = false },
+            { row = 3, column = 3, IconID = 135894, text = "|cffFFFFFF自动|r", tooltipText = "自动使用|cff00adf0魔杖攻击|r（选中目标 $\rightarrow$ 丢魔杖）", saveVariable = "MS_AUTO_WAND", section = "功能", defaultState = false },
+            { row = 3, column = 4, IconID = 136207, text = "|cffFFFFFF自动|r", tooltipText = "自动维持|cff00adf0暗言术：痛|r（目标无痛且活得过18秒时补痛）", saveVariable = "MS_AUTO_TONG", section = "功能", defaultState = false },
             -- ★ 第3行第3列：过量停条开关（默认关闭）
             { row = 3, column = 3, IconID = 135737, text = "|cffFFFFFF过量停条|r", tooltipText = "开启后，施法结束前(按停条窗口设定)目标已满血时自动停止施法，避免过量治疗。\n|cffff5040首领机制(狂咒/血肉成灰等)与特殊治疗模式不受此开关影响，始终生效。|r", saveVariable = "SS_GLTC", defaultState = false },
             -- ★ 治疗职业自动救人已统一上提到主面板左侧「全局区」，此处不再重复
@@ -260,7 +264,7 @@ Priest_Menu = {
             -- ★ 自动切目标开关
             { row = 9, column = 1, IconID = 132293, text = "|cffFFFFFF切目标|r", tooltipText = "开启后，自动切换到最近的可攻击目标", saveVariable = "MS_TAB", defaultState = true },
             { row = 9, column = 2, IconID = 135894, text = "|cffFFFFFF自动|r", tooltipText = "自动使用|cff00adf0魔杖攻击|r（选中目标 $\rightarrow$ 丢魔杖）", saveVariable = "MS_AUTO_WAND", defaultState = false },
-            { row = 9, column = 3, IconID = 136207, text = "|cffFFFFFF自动|r", tooltipText = "自动维持|cff00adf0暗言术：痛|r（目标无痛时自动补痛）", saveVariable = "MS_AUTO_TONG", defaultState = false },
+            { row = 9, column = 3, IconID = 136207, text = "|cffFFFFFF自动|r", tooltipText = "自动维持|cff00adf0暗言术：痛|r（目标无痛且活得过18秒时补痛）", saveVariable = "MS_AUTO_TONG", defaultState = false },
         },
     },
 }

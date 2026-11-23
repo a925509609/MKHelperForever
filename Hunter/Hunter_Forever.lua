@@ -3,10 +3,9 @@
 -- ------------------------------------------------------------
 -- 改动日期：2026-11-13（Forever 适配重建）
 -- 本次重建内容：
---   1. 删除自动射击状态检测 API 调用——该 API 在本仓库与无限客户端均不存在，
---      原代码每 tick 抛错（主要 bug）。自动射击是常驻平射，色块逻辑本就只在
---      满足条件时点亮，无需检测"是否已开启"；改为直接依赖
---      WR_SpellUsable("自动射击") + 目标存在/可选中/可攻击/未死亡判断。
+--   1. 自动射击状态检测移到 Hunter_Forever_Port.lua：
+--      IsCurrentSpell(75) 只作正向确认，START/STOP_AUTOREPEAT_SPELL 事件做闩锁，
+--      STOP 后 0.9 秒防抖。已开启时不再推荐 40，避免 /cast !自动射击 反复关平射。
 --   2. 防ADD战斗门不再误读菜单中不存在的旧共享键，按专精读菜单真实键
 --      （Hunter_Menu.lua 已核实）：野兽控制=FANG_ADD_SWLR / 射击=FANG_ADD_SJLR /
 --      生存=FANG_ADD_SCLR；pcall+tonumber 存在性保护。键值口径：读不到/非数字
@@ -35,11 +34,14 @@
 --   Hunter_Macros.lua WR_SkillColor["HUNTER"] 映射终值（宏层 engineer-2 已落地，
 --   表命中优先；本件与三个专精文件的回退槽全部与之对齐，双保险）：
 --   毒蛇钉刺=6 爆炸射击=7 黑箭=8 瞄准射击=13 多重射击=20 急速射击=22
---   狂野怒火=24 雄鹰守护=1 蝰蛇守护=34 自动射击=40 胁迫=90 召唤猎鹰=92
---   狙击=93 散射射击=94 威慑=95 陆行鸟踢击=96 反击=101 强击光环=102。
+--   狂野怒火=24 雄鹰守护=1 蝰蛇守护=34 自动射击=40 胁迫=90 召唤猎鹰/雄鹰=92
+--   狙击=93 散射射击=94 威慑=95 陆行鸟踢击=96 反击=101 强击光环=102
+--   毒蝎钉刺=112 蝰蛇钉刺=113 自动射击转火=199 宠物攻击=21。
 --   （2026-11-13 任务#6 WARN-1：雄鹰守护/蝰蛇守护/自动射击 回退槽由存量错位的
 --   76/78/85 同步为宏层修正终值 1/34/40，其余槽位不变。）
---   无限未实装的旧经典技能已全部从映射表与循环移除，循环不再引用；
+--   无限未实装的旧经典技能已从映射表与循环移除；2026-11-23 起无限服实装了
+--   部分 80 级技能（杀戮射击/杀戮命令/眼镜蛇/奇美拉/爆炸/散射/威慑/稳固），
+--   已在各专精 Features 里按 SpellKnown + WR_SpellUsable 门控恢复，未学跳过。
 --   103/104 备用爆发宏行不进映射表（同技能单键）。
 -- ============================================================
 
@@ -146,7 +148,14 @@ end
 
 -- 共享：守护管理（雄鹰守护默认；蓝量<30% 切蝰蛇守护；旧无限未实装守护已移除）
 function WR_HunterForever_Aspect()
-    local mp = tonumber(PlayerMP) or 1
+    local mp = 1
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.PlayerMP) == "function" then
+        mp = P.PlayerMP() or 1
+    else
+        local ok, v = pcall(tonumber, PlayerMP)
+        if ok and type(v) == "number" then mp = v end
+    end
     if mp < 0.30 then
         if WR_GetUnitBuffTime("player", "蝰蛇守护") == 0 and WR_SpellUsable("蝰蛇守护") then
             if WR_ColorFrame_ShowSkill("蝰蛇守护", 34) then return true end
@@ -159,7 +168,7 @@ function WR_HunterForever_Aspect()
     return false
 end
 
--- 共享：自动射击保持（无限无法检测 AutoShot 开关状态，直接按可用提示）。
+-- 共享：自动射击保持（移植层接管开关状态与距离三态）。
 -- 任务#6 BUG-1 修复：本 helper 在专精文件中先于 InCombatGate 调用（保留"防ADD关闭
 -- 时可平射开怪"能力），故此处自带防ADD语义约束——仅当
 --   防ADD关闭（AddAllowed=true，玩家主动选择允许开怪）或
@@ -169,15 +178,31 @@ end
 -- Base 且 inRange 为假即 return，故执行到此处时该缓存必然新鲜）。
 function WR_HunterForever_AutoShot(inRange, specName)
     if not (WR_HunterForever_AddAllowed(specName) or TargetInCombat) then return false end
-    if inRange and WR_SpellUsable("自动射击") then
+    if not inRange then return false end
+
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.AutoShotReady) == "function" then
+        -- IsCurrentSpell(75) 只作正向确认；已开启时不再推荐 40，
+        -- 否则 /cast !自动射击 会把平射反复关掉。
+        if not P.AutoShotReady("target") then return false end
+        if WR_ColorFrame_ShowSkill("自动射击", 40) then
+            if type(P.NoteAutoShotOffer) == "function" then
+                P.NoteAutoShotOffer("target")
+            end
+            return true
+        end
+        return false
+    end
+
+    if WR_SpellUsable("自动射击") then
         if WR_ColorFrame_ShowSkill("自动射击", 40) then return true end
     end
     return false
 end
 
--- 共享：毒蛇钉刺保持（目标无 DOT 则补）
+-- 共享：毒蛇钉刺保持（任意来源的钉刺都算存在，避免重复补）
 function WR_HunterForever_Serpent(inRange)
-    if inRange and WR_GetUnitDebuffTime("target", "毒蛇钉刺") == 0
+    if inRange and WR_GetUnitDebuffTime("target", "毒蛇钉刺", false) == 0
        and WR_SpellUsable("毒蛇钉刺", true) then
         if WR_ColorFrame_ShowSkill("毒蛇钉刺", 6) then return true end
     end

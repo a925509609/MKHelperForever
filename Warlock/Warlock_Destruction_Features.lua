@@ -442,6 +442,19 @@ function WD.DotStep()
     if WR_CanDot ~= nil and not WR_CanDot("target") then return false end
     if WR_IsBlacklisted ~= nil and WR_IsBlacklisted("target") then return false end
     local T = TargetDeathTime or 0
+    -- ★ 2026-11-23 移植：DoT 排程层（光环读不到时按回执 + 名义时长补放）
+    local P = WR_WarlockPort
+    local usePort = (P ~= nil and P.SpecOn ~= nil and P.SpecOn("毁灭"))
+    local function needRefresh(name)
+        if usePort then
+            -- 献祭 1.2~1.6 秒窗口：燃烧可用就留给 CoreStep 收尾，DOT 段不重挂
+            if name == "献祭" and P.ImmolateEndingSoon ~= nil and P.ImmolateEndingSoon() then
+                return false
+            end
+            return P.NeedRefresh(name)
+        end
+        return WR_GetUnitDebuffTime("target", name, true) == 0
+    end
 
     local dts = {
         { on = "SS_HM_DOT_FSS",  ttd = "SS_HM_DOT_FSS_TTD",  dft = 6, name = "腐蚀术",   slot = 41 },  -- 41=SHIFT-F1 本体宏（槽14 是焦点宏，勿用于当前目标）
@@ -453,11 +466,14 @@ function WD.DotStep()
             local need = WD.Val(d.ttd, d.dft)
             if (need <= 0 or T > need)
                and (d.talent ~= true or WD.SpellKnown(d.name))
-               and WR_GetUnitDebuffTime("target", d.name, true) == 0
+               and needRefresh(d.name)
                and WR_SpellUsable ~= nil then
                 local ok, usable = pcall(WR_SpellUsable, d.name, true)
                 if ok and usable == true then
-                    if WD.Show(d.name, d.slot) then return true end
+                    if WD.Show(d.name, d.slot) then
+                        if usePort then P.NoteShown(d.name) end
+                        return true
+                    end
                 end
             end
         end
@@ -475,11 +491,14 @@ function WD.DotStep()
         local ttdNeed = WD.Val("SS_HM_BANE_TTD", 12)
         if kind == 2 and ttdNeed < 60 then ttdNeed = 60 end   -- 末日灾祸一跳 60 秒
         if (ttdNeed <= 0 or T > ttdNeed)
-           and WR_GetUnitDebuffTime("target", bane, true) == 0
+           and needRefresh(bane)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, bane, true)
             if ok and usable == true then
-                if WD.Show(bane, slot) then return true end
+                if WD.Show(bane, slot) then
+                    if usePort then P.NoteShown(bane) end
+                    return true
+                end
             end
         end
     end
@@ -490,11 +509,14 @@ function WD.DotStep()
         local ttdNeed = WD.Val("SS_HM_CURSE_TTD", 0)
         if (ttdNeed <= 0 or T > ttdNeed)
            and (rec.talent ~= true or WD.SpellKnown(rec.name))
-           and WR_GetUnitDebuffTime("target", rec.name, true) == 0
+           and needRefresh(rec.name)
            and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, rec.name, true)
             if ok and usable == true then
-                if WD.Show(rec.name, rec.slot) then return true end
+                if WD.Show(rec.name, rec.slot) then
+                    if usePort then P.NoteShown(rec.name) end
+                    return true
+                end
             end
         end
     end
@@ -564,7 +586,14 @@ end
 function WD.CoreStep()
     if not WD.TargetOK or not WD.InRange then return false end
     if WD.Casting or WD.Channel then return false end
-    if WR_GetUnitDebuffTime("target", "献祭", true) == 0 then return false end
+    -- ★ 2026-11-23 移植：燃烧会吃掉献祭，只在献祭末段（≤1.2 秒）或目标将死时收尾，
+    --   不再「有献祭就打」，避免剪断最后一跳。
+    local P = WR_WarlockPort
+    if P ~= nil and P.SpecOn ~= nil and P.SpecOn("毁灭") then
+        if not P.CanConflagrate() then return false end
+    elseif WR_GetUnitDebuffTime("target", "献祭", true) == 0 then
+        return false
+    end
     if WR_SpellUsable ~= nil then
         local ok, usable = pcall(WR_SpellUsable, "燃烧", true)
         if ok and usable == true then
@@ -580,7 +609,13 @@ end
 function WD.ExecuteStep()
     if not WD.On("SS_HM_AZS", true) then return false end
     if not WD.TargetOK or not WD.InRange then return false end
-    if WR_SafeHPPct("target") >= 0.20 then return false end
+    -- ★ 2026-11-23 移植：暗灼不只按血量：目标预计 1.65 秒内死、或移动空档也可以收尾。
+    local P = WR_WarlockPort
+    if P ~= nil and P.SpecOn ~= nil and P.SpecOn("毁灭") then
+        if not P.CanShadowburn() then return false end
+    elseif WR_SafeHPPct("target") >= 0.20 then
+        return false
+    end
     if WD.Casting or WD.Channel then return false end
     if WR_SpellUsable ~= nil then
         local ok, usable = pcall(WR_SpellUsable, "暗影灼烧", true)
@@ -618,7 +653,7 @@ end
 
 -- ============================================================
 -- 16. 主循环：插入 → 自保 → 护甲 → 召唤 → 切目标 → 战斗门 →
---     爆发 → 拉条 → DOT → 燃烧 → 暗灼 → 读条引导 → 魔杖 → 清扫
+--     爆发 → 拉条 → 起手 → 夜幕 → 燃烧 → DOT → 暗灼 → 读条 → 魔杖 → 清扫
 -- ============================================================
 function WD.Run()
     WD.InitDefaults()
@@ -628,14 +663,21 @@ function WD.Run()
         if WD.StopGate() then break end
         if WD.InsertStep() then handled = true; break end
         if WD.SelfPreserve() then handled = true; break end
+        -- ★ 2026-11-23 移植：低血吸血 / 分流后吸血
+        if WR_WarlockPort and WR_WarlockPort.DrainStep("毁灭") then handled = true; break end
         if WD.ArmorStep() then handled = true; break end
         if WD.SummonStep() then handled = true; break end
         if WD.TabStep() then handled = true; break end
         if not WD.CombatGate() then break end
+        if WR_WarlockPort and WR_WarlockPort.PetAttackStep("毁灭") then handled = true; break end
         if WD.BurstStep() then handled = true; break end
         if WD.ManaStep() then handled = true; break end
-        if WD.DotStep() then handled = true; break end
+        if WR_WarlockPort and WR_WarlockPort.OpenerStep("毁灭") then handled = true; break end
+        -- ★ 燃烧必须先于 DotStep：DotStep 在献祭 ≤1.5 秒时就会重挂，
+        --   先让 CoreStep 按 CanConflagrate 收掉最后一跳，再进入 DOT 维护。
+        if WR_WarlockPort and WR_WarlockPort.NightfallStep("毁灭") then handled = true; break end
         if WD.CoreStep() then handled = true; break end
+        if WD.DotStep() then handled = true; break end
         if WD.ExecuteStep() then handled = true; break end
         if WD.CastStep() then handled = true; break end
         if WD.WandStep() then handled = true; break end
@@ -751,6 +793,31 @@ WD.PopupDefs = {
             { type = "check", var = "SS_HM_ARMOR", label = "护甲", default = true },
             { type = "radio", var = "SS_HM_ARMOR_KIND", default = 2, perRow = 2, indent = 18,
               options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+        },
+    },
+    SS_HM_PORT = {
+        title = "施法排程  功能",
+        width = 440,
+        desc = "无限服战斗中目标光环是保密值（读不到）。排程层用「施法回执 + 名义时长」记 DOT：\n"
+            .. "· 推荐后等施法成功回执才把 DOT 记成已挂上，读条被打断/失败会立刻补回队首；\n"
+            .. "· 读不到光环时按名义时长到期再补，不会每 tick 重复推荐同一个 DOT。\n\n"
+            .. "起手顺序：献祭 → 腐蚀术 → 痛苦/末日灾祸，每一步等回执再推进。\n"
+            .. "夜幕 = 身上有暗影冥思时立刻打瞬发暗影箭（移动中也打）。\n"
+            .. "低血吸血 = 自己血量低于滑条时用吸取生命；「分流后吸血」= 生命分流后 3 秒内接吸取生命。\n"
+            .. "宠物攻击 = 宠物没在打当前目标时推荐动作位 30。\n"
+            .. "燃烧末段 = 献祭剩余 ≤1.2 秒或目标 2 秒内死才用燃烧收尾，不剪断献祭最后一跳。\n"
+            .. "暗灼收尾 = 目标 <20% 血、1.65 秒内死、或移动空档时用暗影灼烧。\n\n"
+            .. "关掉「施法排程」= 回到旧逻辑（目标光环为 0 就补）。\n"
+            .. "调试：/wlkprt dest",
+        rows = {
+            { type = "check", var = "SS_HM_PORT", label = "施法排程", default = true },
+            { type = "check", var = "SS_HM_OPENER", label = "起手顺序（献祭→腐蚀术→灾祸）", default = true, indent = 18 },
+            { type = "check", var = "SS_HM_NIGHTFALL", label = "夜幕瞬发暗影箭", default = true, indent = 18 },
+            { type = "check", var = "SS_HM_PET_ATK", label = "宠物攻击", default = true, indent = 18 },
+            { type = "cslider", var = "SS_HM_DRAIN", pvar = "SS_HM_DRAIN_HP", pdefault = 40, label = "低血吸血", default = true, suffix = "%", minv = 0, maxv = 100, indent = 18 },
+            { type = "check", var = "SS_HM_TAP_FOLLOW", label = "分流后吸血", default = true, indent = 18 },
+            { type = "check", var = "SS_HM_CONFLAG", label = "燃烧末段收尾", default = true, indent = 18 },
+            { type = "check", var = "SS_HM_SBURN", label = "暗灼收尾（低血/将死/移动）", default = true, indent = 18 },
         },
     },
 }

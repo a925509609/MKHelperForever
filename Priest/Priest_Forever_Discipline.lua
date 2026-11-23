@@ -183,6 +183,10 @@ function PD.IsFriend(unit)
 end
 
 function PD.HP(unit)
+    if type(WR_SafeUnitHealth) == "function" then
+        local ok, v = pcall(WR_SafeUnitHealth, unit)
+        if ok then return PD_Num(v, 1) end
+    end
     if type(WR_GetUnitHP) ~= "function" then return 1 end
     local ok, v = pcall(WR_GetUnitHP, unit)
     if ok then return PD_Num(v, 1) end
@@ -271,11 +275,27 @@ function PD.ModeAllowed(unit)
     return true
 end
 
-function PD.IsHealable(unit)
+-- BUFF 目标筛选：与治疗模式解耦。
+-- 治疗模式（JL_ZLMS=目标/预读/坦克/队伍）只约束「治疗谁」，
+-- 不能拿来约束「给谁补韧」——否则点着坦克治疗时，其他队友的韧永远不补。
+function PD.BuffTargetOK(unit)
     if not PD.IsFriend(unit) or PD.IsDead(unit) then return false end
+    -- 技能射程优先：只有明确「不在射程」(0/false) 才排除；读不到一律放行。
+    if type(IsSpellInRange) == "function" then
+        local okIn, inr = pcall(IsSpellInRange, "真言术：韧", unit)
+        if okIn and inr ~= nil then
+            local okCmp, out = pcall(function() return inr == 0 or inr == false end)
+            if okCmp and out then return false end
+        end
+    end
     local range = PD.RangeOf(unit)
     -- 999 = 读不到（secret/无目标），按未知放行；只有明确 >40 码才排除
     if range ~= nil and range > 40 and range < 999 then return false end
+    return true
+end
+
+function PD.IsHealable(unit)
+    if not PD.BuffTargetOK(unit) then return false end
     return PD.ModeAllowed(unit)
 end
 
@@ -330,6 +350,11 @@ end
 -- 既有缓存 + 本地施放记账），**只采信肯定证据**；读不到一律当「没有」继续
 -- 上盾（宁可多上一次，也不让色块挂死被 AHK 连按）。
 function PD.ShieldUp(unit)
+    -- ★ 2026-11-23：优先使用事件驱动快照层，绕过战斗中 Taint 拦截 API 的问题
+    if type(WR_Forever_AuraSnapshotPresence) == "function" then
+        local ok, snap = pcall(WR_Forever_AuraSnapshotPresence, unit, "真言术：盾", WR_Forever_ShieldSpellIDs)
+        if ok and snap == true then return true end
+    end
     if type(WR_Forever_ShieldUp) == "function" then
         local ok, v = pcall(WR_Forever_ShieldUp, unit)
         if ok and v == true then return true end
@@ -455,6 +480,8 @@ PD.CombatOnlySlots = {
     { spell = "暗言术：灭", slot = 87  },
     { spell = "黑暗献祭",   slot = 197 },
     { spell = "种族爆发",   slot = 181 },
+    { spell = "暗言术：痛", slot = 2   },   -- 2026-11-23：战斗内维持，脱战必须熄
+    { spell = "射击",       slot = 198 },   -- 2026-11-23：战斗内兜底，脱战必须熄
 }
 
 function PD.HideCombatOnly()
@@ -675,51 +702,36 @@ end
 -- ============================================================
 
 -- ★★★ 2026-11-22：独立功能模块实现
--- 1. 维持痛：目标无痛且开启开关时点亮，优先级高于魔杖
+-- 1. 维持痛：已上移到 WR_PriestForeverRotation 最前（全专精共用）。
+--    这里保留入口给诊断/旧调用点，实际逻辑只走 WR_PriestPainPriorityStep，
+--    避免同一 tick 两处判定互相熄灭色块。
 function PD.PainMaintainStep()
-    if not PD.On("MS_AUTO_TONG", false) then return false end
-    if not PD.InCombat then return false end
-    
-    local target = "target"
-    if not PD.IsFriend(target) and not PD.IsDead(target) then
-        -- 检查目标是否已有「暗言术：痛」
-        if type(WR_Forever_AuraPresence) == "function" then
-            local ok, up = pcall(WR_Forever_AuraPresence, target, "暗言术：痛")
-            if ok and up == true then return false end
-        else
-            if PD.BuffRemain(target, "暗言术：痛") > 0 then return false end
-        end
-        
-        if PD.CanCast("暗言术：痛") then
-            return PD.Show("暗言术：痛", 136207)
-        end
+    if type(WR_PriestPainPriorityStep) == "function" then
+        return WR_PriestPainPriorityStep()
     end
     return false
 end
 
--- 2. 丢魔杖：选中可攻击目标且开启开关时点亮
+-- 2. 丢魔杖：本体动作是「射击」（spellID 5019）。
+--   该步已集中到 WR_PriestForeverRotation 末尾；这里保留一个可单独调用的
+--   兼容入口（诊断/回归夹具用），但主循环不再重复调用。
 function PD.WandStep()
     if not PD.On("MS_AUTO_WAND", false) then return false end
     if not PD.InCombat then return false end
 
     local target = "target"
-    if not PD.IsFriend(target) and not PD.IsDead(target) then
-        -- 检查是否正在丢魔杖（通过 API 或 状态判断）
-        -- 在 1.60/Forever 版本中，丢魔杖通常是通过 CastSpellByName("魔杖") 或特定 ID
-        -- 这里通过 WR_IsWanding (兼容层) 或 检查当前施法状态判断
-        if type(WR_IsWanding) == "function" then
-            local ok, wanding = pcall(WR_IsWanding, target)
-            if ok and wanding == true then return false end
-        end
-
-        -- 点亮魔杖色块 (假设 ID 135894 为魔杖通用色块)
-        return PD.Show("魔杖", 135894)
+    -- ★ 2026-11-23：原实现用 PD.Show("魔杖", 135894) —— 135894 是图标 ID，
+    --   不是 1..240 的色块槽位，被 WR_ColorFrame_ShowSkill 的越界闸直接丢掉。
+    --   真机 tooltip 实证牧师本体的攻击动作叫「射击」（spellID 5019，1.1 秒，
+    --   30 码），用空闲职业槽 198（ALT-CTRL-NUMPADPLUS，0x198888）。
+    if type(WR_PriestWandTargetOK) == "function" and not WR_PriestWandTargetOK(target) then
+        return false
     end
-    return false
+    return PD.Show("射击", 198)
 end
 
 -- ============================================================
--- 4. 自身增益维持（真言术：韧 / 心灵之火）
+-- 4. 增益维持（真言术：韧：自己 + 队友 / 心灵之火：自己）
 -- ============================================================
 --
 -- ★★★ 2026-11-21 四十二次修复：「韧 / 心灵之火 连补两下」。
@@ -741,6 +753,7 @@ PD.FORT_LIT_MAX = 1.0
 PD.FORT_RETRY_GAP = 2.5
 PD.FortLitAt = nil          -- 52 本轮连续亮起的起点
 PD.FortRetryAt = 0          -- 下次允许点亮 52 的时刻
+PD.FortTargetUnit = nil     -- 52 本轮点亮的单位（player / partyN / raidN）
 -- 自身增益（心灵之火）同构参数
 PD.SELF_LIT_MAX = 1.0
 PD.SELF_RETRY_GAP = 2.5
@@ -748,13 +761,14 @@ PD.SelfLitAt = {}           -- 名字 → 本轮连续亮起的起点
 PD.SelfRetryAt = {}         -- 名字 → 下次允许点亮的时刻
 
 -- 韧此刻是否已生效（多通道：ID 直查 / 名字族 / 经典 UnitBuff / 本地施放记账）
-function PD.FortitudeUp()
+function PD.FortitudeUp(unit)
+    unit = unit or "player"
     if type(WR_Forever_FortitudeUp) == "function" then
-        local ok, v = pcall(WR_Forever_FortitudeUp, "player")
+        local ok, v = pcall(WR_Forever_FortitudeUp, unit)
         if ok and v == true then return true end
         return false
     end
-    return PD.BuffRemain("真言术：韧") > 0
+    return PD.UnitBuffRemain(unit, "真言术：韧") > 0
 end
 
 -- 自身增益此刻是否已生效（通用件：心灵之火等）
@@ -768,9 +782,10 @@ function PD.SelfBuffUp(name, duration)
 end
 
 -- 「这一发已经打出去」（本地施放记账，零 API 调用）→ 色块该灭了。
-function PD.FortitudeLanded()
+function PD.FortitudeLanded(unit)
+    unit = unit or "player"
     if type(WR_Forever_FortitudeCastLanded) ~= "function" then return false end
-    local ok, v = pcall(WR_Forever_FortitudeCastLanded, "player")
+    local ok, v = pcall(WR_Forever_FortitudeCastLanded, unit)
     return ok and v == true
 end
 
@@ -797,10 +812,13 @@ function PD.SelfBuffSettle()
     local any = false
     -- 韧
     if PD.On("JL_ZYSR", true) then
-        if PD.FortitudeLanded() then
+        -- 只收口「本轮正在等 AHK 按键」的这一发；不扫全队，避免 API 抖动误清色块。
+        local fortUnit = PD.FortTargetUnit
+        if fortUnit and PD.FortitudeLanded(fortUnit) then
             -- 这一发确实打出去了 → 立刻熄色块（否则 GCD 一过 AHK 再按一次 → 补两下）
             PD.Hide("真言术：韧", 52)
             PD.FortLitAt = nil
+            PD.FortTargetUnit = nil
             PD.FortRetryAt = 0
             any = true
         elseif type(PD.FortLitAt) == "number"
@@ -809,6 +827,7 @@ function PD.SelfBuffSettle()
             -- （窗口 1.0 秒 < GCD 1.5 秒 → 必然在 GCD 转好之前熄灭）
             PD.Hide("真言术：韧", 52)
             PD.FortLitAt = nil
+            PD.FortTargetUnit = nil
             local untilAt = now + (PD.FORT_RETRY_GAP or 2.5)
             if (PD.FortRetryAt or 0) < untilAt then PD.FortRetryAt = untilAt end
             any = true
@@ -816,6 +835,7 @@ function PD.SelfBuffSettle()
     else
         PD.Hide("真言术：韧", 52)
         PD.FortLitAt = nil
+        PD.FortTargetUnit = nil
     end
     -- 心灵之火（与真言术：韧同构）
     if PD.On("JL_XLHZ", true) then
@@ -857,17 +877,27 @@ function PD.BuffStep()
     --   → 经典 UnitBuff → 缓存 → 本地施放记账（spellID 通道，名字 secret 也能记）。
     -- 有韧（任意 rank / 群体韧）→ 不亮且**主动熄灭 52**；保持窗口内继续亮不重记账。
     if PD.On("JL_ZYSR", true) then
-        local fortUp = PD.FortitudeUp()
-        if fortUp then
+        -- 2026-11-23：韧从「只维持自己」扩展为「维持自己 + 队友」。
+        -- 扫描顺序 player → party → raid，同一 tick 只选第一个缺韧的人。
+        local fortUnit = nil
+        for _, u in ipairs(PD.GroupUnits()) do
+            if PD.BuffTargetOK(u) and PD.FortitudeUp(u) ~= true then
+                fortUnit = u
+                break
+            end
+        end
+        if fortUnit == nil then
             PD.Hide("真言术：韧", 52)
             PD.FortLitAt = nil
             PD.FortRetryAt = 0
-        elseif not PD.IsFocus("player") then
+            PD.FortTargetUnit = nil
+        elseif not PD.IsFocus(fortUnit) then
             -- 宏 52 是 [@focus] 真言术：韧：焦点没到位就补会把韧刷到别人身上
-            -- （白烧蓝 + 补错人）。本 tick 只亮「设焦点」色块（192）——
+            -- （白烧蓝 + 补错人）。本 tick 只亮「设焦点」色块——
             -- 色块模型下 Show 会先隐藏全部，52 自然被熄掉。
-            PD.FocusOn("player", "韧")
+            PD.FocusOn(fortUnit, "韧")
             PD.FortLitAt = nil
+            PD.FortTargetUnit = nil
             return true
         elseif now < (PD.FortRetryAt or 0) then
             -- 重试闩锁内：不点亮（上一发没打出去也别马上重来）
@@ -879,8 +909,9 @@ function PD.BuffStep()
             local shown = PD.Show("真言术：韧", 52)
             if shown then
                 PD.FortLitAt = now
+                PD.FortTargetUnit = fortUnit
                 if type(WR_Forever_NoteFortPrompt) == "function" then
-                    pcall(WR_Forever_NoteFortPrompt, "player")
+                    pcall(WR_Forever_NoteFortPrompt, fortUnit)
                 end
             end
             return shown
@@ -890,6 +921,7 @@ function PD.BuffStep()
     else
         PD.Hide("真言术：韧", 52)
         PD.FortLitAt = nil
+        PD.FortTargetUnit = nil
     end
     -- ★★★ 2026-11-21 四十一次修复（同构收口）：「心灵之火」也走多通道 + 保持窗口。
     -- 旧写法 PD.BuffRemain("心灵之火") 只认光环缓存的精确名字 → 低 rank 名字带
@@ -1193,16 +1225,14 @@ function WR_PriestForeverDiscipline()
     end
     if PD.StopGate() then return true end
 
-    -- 脱战：只维持自身 BUFF；防ADD=是 时不进入治疗
+    -- 脱战：维持韧（自己 + 队友）与自身心灵之火；防ADD=是 时不进入治疗
     if not PD.InCombat then
         if PD.BuffStep() then return true end
         if PD.ShieldStep() then return true end
         if PD.Val("JL_FADD", 1) == 1 then return false end
     end
 
-    -- ★ 2026-11-22：输出/功能模块优先 (痛 > 魔杖)
-    if PD.PainMaintainStep() then return true end
-    if PD.WandStep() then return true end
+    -- 痛已上移到 WR_PriestForeverRotation 最前（全专精共用），这里不再重复判定。
 
     if PD.SelfPotion() then return true end
     if PD.DarkSacrificeStep() then return true end
@@ -1225,6 +1255,8 @@ function WR_PriestForeverDiscipline()
     if PD.HealStep("治疗术", 194, "JL_ZLSHU", 75, true) then return true end
     if PD.HealStep("次级治疗术", 195, "JL_CJZLS", 75, true) then return true end
     if PD.HealStep("恢复", 55, "JL_HF", 90, false, function(u) return PD.UnitBuffRemain(u, "恢复") <= 0 end) then return true end
+
+    -- 魔杖步已集中到 WR_PriestForeverRotation 末尾兜底，主循环不再重复调用
 
     if PD.Post() then return true end
     return false

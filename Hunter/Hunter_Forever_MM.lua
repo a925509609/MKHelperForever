@@ -16,6 +16,8 @@
 --      爆炸射击（读条填充）/ 饰品 / 手套 / 炸弹 / 速度药水 / 偷药等；
 --      保留 60 级真实技能：毒蛇钉刺 / 奥术射击 / 瞄准射击 / 多重射击 /
 --      召唤猎鹰 / 狙击 / 震荡射击 / 猫鼬撕咬 / 摔绊 / 猛禽一击 等。
+--      2026-11-23：无限服已实装部分 80 级技能，杀戮射击/奇美拉射击/散射射击/
+--      稳固射击改回按 SpellKnown + WR_SpellUsable 门控，未学角色自动跳过。
 --   4. 循环顺序：
 --      宠物维护（脱战召唤/复活/治疗）→ 切换目标 → 自动射击 →
 --      防ADD门 → 守护 → 强击光环 → 插入 → 喝红药 → 猎人印记 → 爆发 →
@@ -40,10 +42,20 @@ function WR_HunterForeverMM()
     local inRange = WR_HunterForever_Base()
     if not inRange then return false end
 
+    -- 自动射击转火：目标切换后用动作位 199 重新对准当前目标
+    if WR_HunterPort and WR_HunterPort.AutoRetargetStep(specName) then return true end
+
     -- 自动射击保持：防ADD开启且脱战时由公共件自动约束
     if WR_HunterForever_AutoShot(inRange, specName) then return true end
     if not WR_HunterForever_InCombatGate(specName) then return false end
+
+    -- 宠物攻击（每个目标最多 2 秒一次；宠物已在打当前目标时不再推荐）
+    if WR_HunterPort and WR_HunterPort.PetAttackStep(specName) then return true end
+
     if WR_HunterForever_Aspect() then return true end
+
+    -- 召唤猎鹰/雄鹰：召唤技不看距离，近战贴脸也要放
+    if WR_HunterPort and WR_HunterPort.HawkStep(specName) then return true end
 
     -- 强击光环（30 分钟团队攻强 buff，未学自动跳过）
     if HM.TrueshotStep() then return true end

@@ -2,8 +2,8 @@ if WR_PlayerClass ~= "PRIEST" then return end
 
 local function CreateClassesMacro()
   WR_CreateMacro("NUMPAD1", "/cast [nochanneling:暗言术：渊]吸血鬼之触") -- 1
-  WR_CreateMacro("NUMPAD2", "/CAST[nochanneling:暗言术：渊] 暗言术：痛") -- 2
-  WR_CreateMacro("NUMPAD3", "/CAST [nochanneling:暗言术：渊]噬灵疫病") -- 3
+  WR_CreateMacro("NUMPAD2", "/cast [nochanneling:暗言术：渊] 暗言术：痛") -- 2
+  WR_CreateMacro("NUMPAD3", "/cast [nochanneling:暗言术：渊] 噬灵疫病") -- 3
   WR_CreateMacro("NUMPAD4", "/cast [nochanneling:暗言术：渊]心灵震爆") -- 4
   WR_CreateMacro("NUMPAD5", "/cast [nochanneling:暗言术：渊]精神鞭笞") -- 5
   WR_CreateMacro("NUMPAD6", "/CAST 暗言术：灭") -- 6
@@ -201,6 +201,16 @@ local function CreateClassesMacro()
   WR_CreateMacro("ALT-CTRL-NUMPADPLUS", "") -- 198
   WR_CreateMacro("CTRL-NUMPADPLUS", "") -- 199
   WR_CreateMacro("ALT-NUMPADPLUS", "") -- 200
+  -- ★ 2026-11-23：真机 tooltip 实证 —— 牧师的魔杖攻击技能名是「射击」，
+  --   spellID 5019，1.1 秒施法时间，30 码。不建宏的话 AHK 只会碰游戏自己的
+  --   绑定键（宏走 SetOverrideBindingClick，和常规绑定不同通道，不冲突）。
+  -- ★ 2026-11-23 魔杖卡手修复：射击是开关型自动重复动作，宏必须带 ! 前缀，
+  --   否则 AHK 每次扫到同色再按一次就会把射击按停 → 站桩发呆。
+  --   规则与 Hunter_Macros.lua 的 `/cast !自动射击` 完全一致。
+  -- 205/CTRL-SHIFT-N 被 Core/MainLoop.lua:525 的动态「协同攻击」按钮独占，
+  -- 任何静态宏都会被 SetOverrideBindingClick 同键覆盖，这里不碰。
+  -- 魔杖「射击」用空闲职业槽 198 = ALT-CTRL-NUMPADPLUS（0x198888 → `!^+{NumpadAdd}`）。
+  WR_CreateMacro("ALT-CTRL-NUMPADPLUS", "/cast [nochanneling] !射击") -- 198
 end
 
 local WR_EventFrame = CreateFrame("Frame")
@@ -230,7 +240,7 @@ WR_SkillColor["PRIEST"] = {
     ["治疗之环"] = 76,
     ["强效治疗术"] = 77,
     ["恢复"] = 55,
-    ["暗言术：痛"] = 14,
+    ["暗言术：痛"] = 2,        -- 宏 NUMPAD2；原 14 = CTRL-NUMPAD4 是 [target=focus] 痛（无焦点必报「你没有目标」）
     ["吸血鬼之触"] = 1,
     ["噬灵疫病"] = 3,
     ["心灵震爆"] = 4,
@@ -250,4 +260,5 @@ WR_SkillColor["PRIEST"] = {
     ["惩击"] = 196,          -- 宏 CTRL-NUMPADMINUS（2026-11-18 戒律同步新增）
     ["黑暗献祭"] = 197,      -- 宏 ALT-NUMPADMINUS（2026-11-18 戒律同步新增）
     ["暗影形态"] = 8,        -- 宏 NUMPAD8（原 307 越界）
+    ["射击"] = 198,          -- 宏 ALT-CTRL-NUMPADPLUS（/cast !射击，! 防重复按停）
 }

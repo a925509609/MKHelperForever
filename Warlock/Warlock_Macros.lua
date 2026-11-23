@@ -83,7 +83,7 @@ local function CreateClassesMacro()
   WR_CreateMacro("CTRL-SHIFT-F10", "/use 完美法术石 \n/use 16\n/click StaticPopup1Button1") -- 80
   WR_CreateMacro("ALT-CTRL-SHIFT-F1", "/cast 生命虹吸") -- 81  -- [恶魔术] DOT 生命虹吸（痛苦天赋）
   WR_CreateMacro("ALT-CTRL-SHIFT-F2", "/cast [target=focus] 暗影箭(等级 1)") -- 82
-  WR_CreateMacro("ALT-CTRL-SHIFT-F3", "") -- 83
+  WR_CreateMacro("ALT-CTRL-SHIFT-F3", "/cast 诅咒增幅") -- 83  -- [恶魔术] 施法排程：诅咒增幅
   WR_CreateMacro("ALT-CTRL-SHIFT-F11", "/targetexact 安塔尔·缮炉者\n/targetexact 严肃的凯普斯\n/cast 恐惧") -- 84: TOC-恐惧牧师
   WR_CreateMacro("ALT-CTRL-SHIFT-F5", "/petautocaston 火焰箭") -- 85
   WR_CreateMacro("ALT-CTRL-SHIFT-F6", "/cast [nochanneling] 吸取生命") -- 86
@@ -270,4 +270,7 @@ WR_SkillColor["WARLOCK"] = {
     ["邪能治疗石"] = 35,
     ["宠物攻击"] = 30,
     ["切目标"] = 56,
+    -- ★ 2026-11-23 移植：施法排程（动作位与上方宏一一对应）
+    ["灵魂链接"] = 31,
+    ["诅咒增幅"] = 83,
 }

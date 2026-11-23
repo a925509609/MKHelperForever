@@ -50,6 +50,8 @@ HS.Defaults = {
     LR_SCL_MARK_BOSS_ONLY = false,    -- 印记只打首领
     LR_SCL_TAB = true,                -- 切换目标
     LR_SCL_DCMZ = 1,                  -- 共享冷却：1=瞄准射击 / 2=多重射击
+    LR_SCL_RS_RETARGET = true,        -- 自动射击切目标转火（动作位 199）
+    LR_SCL_RS_MANA_SAVE = false,      -- 练级省蓝：宠物活着且蓝 <50% 时不打奥术
 
     -- 远程技能（右键小窗，逐项勾选）
     LR_SCL_RS_ZS = false,             -- 震荡射击（截图默认不勾）
@@ -61,6 +63,11 @@ HS.Defaults = {
     LR_SCL_RS_DC = true,              -- 多重射击
 
     LR_SCL_RS_JJ = true,              -- 狙击
+    LR_SCL_RS_KILL = true,            -- 杀戮射击（80 级斩杀，法术书没有自动跳过）
+    LR_SCL_RS_BZSJ = true,            -- 爆炸射击（80 级/符文）
+    LR_SCL_RS_KS = true,              -- 杀戮命令（80 级/符文）
+    LR_SCL_RS_WG = true,              -- 稳固射击（80 级填充）
+    LR_SCL_WX = true,                 -- 威慑（玩家低血量自保）
 
     -- 近战技能（右键小窗，逐项勾选）
     LR_SCL_ML_FJ = true,              -- 反击
@@ -74,6 +81,7 @@ HS.Defaults = {
     LR_SCL_PET_REVIVE_MODE = 1,       -- 1=无脑复活 / 2=脱战复活
     LR_SCL_PET_HEAL = true,           -- 治疗宠物（脱战）
     LR_SCL_ZLCW = 50,                 -- 治疗宠物血量阈值（%）
+    LR_SCL_PET_ATTACK = true,         -- 宠物攻击（动作位 21）
 
     -- 爆发
     LR_SCL_ZDJSSJ = true,             -- 急速射击
@@ -391,9 +399,25 @@ function HS.MarkStep()
     if not HS.On("LR_SCL_MARK_ON", true) then return false end
     if not HS.TargetExistsAttackable() then return false end
     if HS.On("LR_SCL_MARK_BOSS_ONLY", false) and not HS.IsBossTarget() then return false end
+
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.AuraPending) == "function"
+       and P.AuraPending("生存", "mark", "猎人印记", 38) then
+        return true
+    end
+
     if HS.DebuffRemain("猎人印记", false) > 0 then return false end
+    if type(P) == "table" and type(P.SpellReach) == "function"
+       and not P.SpellReach("猎人印记", 1130, "target") then
+        return false
+    end
     if type(WR_SpellUsable) == "function" and WR_SpellUsable("猎人印记", true) then
-        return HS.Show("猎人印记", 38)
+        if HS.Show("猎人印记", 38) then
+            if type(P) == "table" and type(P.NoteAura) == "function" then
+                P.NoteAura("生存", "mark", "猎人印记", 38)
+            end
+            return true
+        end
     end
     return false
 end
@@ -431,9 +455,19 @@ function HS.PotionStep()
 end
 
 -- ============================================================
--- 5. 爆发：急速射击 / 种族爆发
+-- 5. 自保 / 爆发：威慑 / 急速射击 / 种族爆发
 -- ============================================================
 function HS.BurstStep()
+    -- 自保优先：玩家血量 ≤20% 且学会威慑时先交威慑，再谈爆发。
+    local playerHP = HS.UnitHP("player")
+    if HS.On("LR_SCL_WX", true)
+       and playerHP and playerHP <= 0.20
+       and HS.SpellKnown("威慑")
+       and type(WR_SpellUsable) == "function"
+       and WR_SpellUsable("威慑", true) then
+        return HS.Show("威慑", 95)
+    end
+
     if HS.On("LR_SCL_ZDJSSJ", true)
        and (not HS.On("LR_SCL_JJSSJ_BOSS", false) or HS.IsBossTarget())
        and HS.BuffRemain("player", "急速射击") == 0
@@ -462,41 +496,86 @@ end
 -- ============================================================
 -- 6. 远程技能（按右键小窗勾选，逐项放）
 -- ------------------------------------------------------------
--- 顺序：毒蛇钉刺 → 奥术射击 → 瞄准/多重（共享冷却二选一优先）
---       → 狙击 → 震荡射击
+-- 顺序：毒蛇钉刺 → 80 级（杀戮/爆炸/杀戮命令）→ 瞄准/多重（共享冷却二选一）
+--       → 奥术 → 狙击 → 震荡 → 稳固
 -- 说明：瞄准射击与多重射击共享冷却，由面板「共享冷却」下拉决定谁优先
 --       （1=瞄准 / 2=多重）。
 -- ============================================================
 function HS.RemoteStep(inRange)
     if not HS.On("LR_SCL_RANGED_ON", true) then return false end
     if not inRange then return false end
-    -- 猎人 8 码内无法远程射击，交给近战段
-    if type(TargetRange) == "number" and TargetRange <= 8 then return false end
+    local P = WR_HunterPort
 
-    -- 1) 毒蛇钉刺：没有自己施加的钉刺才补；不打机械；预判秒数
+    if type(P) == "table" and type(P.RangeMode) == "function"
+       and P.RangeMode("target") ~= "ranged" then
+        return false
+    end
+
+    local function canShot(spell, id)
+        if type(P) == "table" and type(P.ShotInRange) == "function" then
+            return P.ShotInRange(spell, id, "target")
+        end
+        return true
+    end
+
+    local function usable(spell)
+        return type(WR_SpellUsable) == "function" and WR_SpellUsable(spell, true)
+    end
+
+    -- 1) 毒蛇钉刺：任意来源已存在都不补；不打机械；预判秒数
+    local stingKey = "sting_sting"
+    if HS.On("LR_SCL_RS_DSDC", true)
+       and type(P) == "table" and type(P.AuraPending) == "function"
+       and P.AuraPending("生存", stingKey, "毒蛇钉刺", 6) then
+        return true
+    end
+
     if HS.On("LR_SCL_RS_DSDC", true)
        and not (HS.On("LR_SCL_RS_DSDC_NO_MECH", true)
                 and HS.IsCreatureTypeExcluded(false, true, false))
-       and HS.DebuffRemain("毒蛇钉刺", true) == 0
+       and HS.DebuffRemain("毒蛇钉刺", false) == 0
        and HS.TTDEnough(HS.Val("LR_SCL_RS_DSDC_LEAD", 7))
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("毒蛇钉刺", true) then
-        return HS.Show("毒蛇钉刺", 6)
+       and canShot("毒蛇钉刺", 1978) and usable("毒蛇钉刺") then
+        if HS.Show("毒蛇钉刺", 6) then
+            if type(P) == "table" and type(P.NoteAura) == "function" then
+                P.NoteAura("生存", stingKey, "毒蛇钉刺", 6)
+            end
+            return true
+        end
     end
 
-    -- 2) 奥术射击：瞬发填充
-    if HS.On("LR_SCL_RS_ASSJ", true)
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("奥术射击", true) then
-        return HS.Show("奥术射击", 17)
+    -- 80 级技能：法术书没有对应技能时 SpellKnown 直接跳过。
+    local targetHP = HS.UnitHP("target")
+    if HS.On("LR_SCL_RS_KILL", true)
+       and targetHP and targetHP < 0.20
+       and HS.SpellKnown("杀戮射击")
+       and canShot("杀戮射击", 53351) and usable("杀戮射击") then
+        return HS.Show("杀戮射击", 5)
+    end
+    if HS.On("LR_SCL_RS_BZSJ", true)
+       and HS.SpellKnown("爆炸射击")
+       and canShot("爆炸射击", 53301) and usable("爆炸射击") then
+        return HS.Show("爆炸射击", 7)
+    end
+    if HS.On("LR_SCL_RS_KS", true)
+       and HS.SpellKnown("杀戮命令")
+       and canShot("杀戮命令", 34026) and usable("杀戮命令") then
+        return HS.Show("杀戮命令", 15)
     end
 
-    -- 3) 瞄准射击 / 多重射击：共享 6 秒冷却，按面板「共享冷却」决定优先
+    -- 瞄准被打断/失败后的 3 秒重补窗口：优先重放，不等平射空档。
+    if type(P) == "table" and type(P.AimedRetryActive) == "function" and P.AimedRetryActive()
+       and HS.On("LR_SCL_RS_MZ", true)
+       and canShot("瞄准射击", 19434) and usable("瞄准射击") then
+        return HS.Show("瞄准射击", 13)
+    end
+
+    -- 2) 瞄准 / 多重：共享 6 秒冷却，按面板「共享冷却」决定优先
     local preferAimed = HS.Val("LR_SCL_DCMZ", 1) == 1
     local function tryAimed()
         if HS.On("LR_SCL_RS_MZ", true)
-           and type(WR_SpellUsable) == "function"
-           and WR_SpellUsable("瞄准射击", true) then
+           and (type(P) ~= "table" or type(P.Moving) ~= "function" or not P.Moving())
+           and canShot("瞄准射击", 19434) and usable("瞄准射击") then
             return HS.Show("瞄准射击", 13)
         end
         return false
@@ -505,8 +584,7 @@ function HS.RemoteStep(inRange)
         local count = tonumber(UnitCount8) or 0
         if HS.On("LR_SCL_RS_DC", true)
            and (force or count >= 2)
-           and type(WR_SpellUsable) == "function"
-           and WR_SpellUsable("多重射击", true) then
+           and canShot("多重射击", 2643) and usable("多重射击") then
             return HS.Show("多重射击", 20)
         end
         return false
@@ -519,31 +597,50 @@ function HS.RemoteStep(inRange)
         if tryAimed() then return true end
     end
 
+    -- 3) 奥术射击：瞬发填充
+    if HS.On("LR_SCL_RS_ASSJ", true)
+       and (type(P) ~= "table" or type(P.ArcaneAllowed) ~= "function"
+            or P.ArcaneAllowed("生存"))
+       and canShot("奥术射击", 3044) and usable("奥术射击") then
+        return HS.Show("奥术射击", 17)
+    end
+
     -- 4) 狙击（射击系天赋，未学自动跳过）
     if HS.On("LR_SCL_RS_JJ", true)
        and HS.SpellKnown("狙击")
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("狙击", true) then
+       and canShot("狙击") and usable("狙击") then
         return HS.Show("狙击", 93)
     end
 
     -- 5) 震荡射击（最后补位）
     if HS.On("LR_SCL_RS_ZS", true)
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("震荡射击", true) then
+       and canShot("震荡射击", 5116) and usable("震荡射击") then
         return HS.Show("震荡射击", 52)
+    end
+
+    -- 6) 稳固射击（80 级填充，最后补位）
+    if HS.On("LR_SCL_RS_WG", true)
+       and HS.SpellKnown("稳固射击")
+       and canShot("稳固射击", 56641) and usable("稳固射击") then
+        return HS.Show("稳固射击", 12)
     end
 
     return false
 end
 
 -- ============================================================
--- 7. 近战技能（贴身 8 码内，按右键小窗勾选）
+-- 7. 近战技能（距离三态为 melee 时，按右键小窗勾选）
 -- ============================================================
 function HS.MeleeStep(inRange)
     if not HS.On("LR_SCL_MELEE_ON", true) then return false end
     if not inRange then return false end
-    if type(TargetRange) ~= "number" or TargetRange > 8 or TargetRange >= 900 then return false end
+
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.RangeMode) == "function" then
+        if P.RangeMode("target") ~= "melee" then return false end
+    elseif type(TargetRange) ~= "number" or TargetRange > 8 or TargetRange >= 900 then
+        return false
+    end
 
     if HS.On("LR_SCL_ML_FJ", true)
        and type(WR_SpellUsable) == "function"
@@ -623,6 +720,11 @@ HS.PopupDefs = {
             { type = "check", var = "LR_SCL_RS_MZ", label = "瞄准射击", default = true },
             { type = "check", var = "LR_SCL_RS_DC", label = "多重射击", default = true },
             { type = "check", var = "LR_SCL_RS_JJ", label = "狙击 - 射击", default = true },
+            { type = "check", var = "LR_SCL_RS_KILL", label = "杀戮射击 -斩杀", default = true },
+            { type = "check", var = "LR_SCL_RS_BZSJ", label = "爆炸射击", default = true },
+            { type = "check", var = "LR_SCL_RS_KS", label = "杀戮命令", default = true },
+            { type = "check", var = "LR_SCL_RS_WG", label = "稳固射击 -填充", default = true },
+            { type = "check", var = "LR_SCL_RS_MANA_SAVE", label = "练级省蓝", default = false },
         },
     },
     LR_SCL_MELEE_ON = {
@@ -648,6 +750,7 @@ HS.PopupDefs = {
             { type = "radio", var = "LR_SCL_PET_REVIVE_MODE", label = "宠物死了", options = { { "无脑复活", 1 }, { "脱战复活", 2 } }, default = 1 },
             { type = "check", var = "LR_SCL_PET_HEAL", label = "治疗宠物", default = true },
             { type = "slider", var = "LR_SCL_ZLCW", label = "血量", min = 0, max = 100, step = 5, default = 50, suffix = "%" },
+            { type = "check", var = "LR_SCL_PET_ATTACK", label = "宠物攻击", default = true },
         },
     },
     LR_SCL_MARK_ON = {
@@ -666,6 +769,7 @@ HS.PopupDefs = {
             { type = "header", text = "- 额外条件" },
             { type = "check", var = "LR_SCL_ZDJSSJ", label = "急速射击", default = true },
             { type = "check", var = "LR_SCL_JJSSJ_BOSS", label = "只打首领", default = false },
+            { type = "check", var = "LR_SCL_WX", label = "威慑 -低血自保", default = true },
         },
     },
 }

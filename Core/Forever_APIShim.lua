@@ -35,6 +35,11 @@ WR_CombatLogEvent = WR_CombatLogEvent or {}
 -- ============================================================
 WR_Forever_LastPlayerCast = { spellID = 0, spellName = "", time = 0 }
 
+-- 全局状态：玩家最近一次施法失败/被打断。
+-- 痛/魔杖等「先亮色块、AHK 再按键」的模块需要区分「按键没生效」和
+-- 「按键生效但战斗里读不到回执」：前者要允许立刻重试，后者要按住 CD 不刷屏。
+WR_Forever_LastPlayerCastFailed = { spellID = 0, spellName = "", time = 0 }
+
 -- 全局状态：连击点缓存（UNIT_POWER_UPDATE 维护，替代 CLEU 连击点事件）
 WR_Forever_ComboPoints = 0
 
@@ -141,6 +146,7 @@ local WR_Forever_Bridge = CreateFrame("Frame")
 WR_Forever_Bridge:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 WR_Forever_Bridge:RegisterEvent("UNIT_SPELLCAST_START")
 WR_Forever_Bridge:RegisterEvent("UNIT_SPELLCAST_FAILED")
+pcall(WR_Forever_Bridge.RegisterEvent, WR_Forever_Bridge, "UNIT_SPELLCAST_INTERRUPTED")
 WR_Forever_Bridge:RegisterEvent("UNIT_POWER_UPDATE")
 WR_Forever_Bridge:RegisterEvent("UNIT_TARGET")
 WR_Forever_Bridge:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -175,6 +181,13 @@ WR_Forever_Bridge:SetScript("OnEvent", function(self, event, ...)
         if unit == "player" then
             WR_Forever_FireSynthetic("SPELL_CAST_START", "player", "player", spellID, spellName)
         end
+    elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+        local unit, _, spellID, spellName = ...
+        if unit == "player" then
+            WR_Forever_LastPlayerCastFailed.spellID = spellID or 0
+            WR_Forever_LastPlayerCastFailed.spellName = spellName or ""
+            WR_Forever_LastPlayerCastFailed.time = GetTime()
+        end
     elseif event == "UNIT_POWER_UPDATE" then
         local unit = ...
         if unit == "player" then
@@ -193,6 +206,9 @@ WR_Forever_Bridge:SetScript("OnEvent", function(self, event, ...)
         WR_Forever_LastPlayerCast.spellID = 0
         WR_Forever_LastPlayerCast.spellName = ""
         WR_Forever_LastPlayerCast.time = 0
+        WR_Forever_LastPlayerCastFailed.spellID = 0
+        WR_Forever_LastPlayerCastFailed.spellName = ""
+        WR_Forever_LastPlayerCastFailed.time = 0
     end
 end)
 

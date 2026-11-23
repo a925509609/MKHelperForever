@@ -83,6 +83,9 @@ Warlock_Menu = {
             { row = 1, column = 4, IconID = "Interface\\Icons\\Spell_Shadow_SummonImp", text = "|cff9482C9召唤宠物|r", tooltipText = "召唤宠物功能：脱战、站着不动、身边没有宠物（没召唤/死了）就自动召唤右键里选中的那一种（小鬼/虚空行者/魅魔/地狱猎犬 多选，按顺序优先）。\n\n战斗中不召唤（读条10秒）；骑马、吃喝时不召唤。点了|cff00adf0恶魔牺牲|r、要把宠物献祭掉的，把这个开关关掉。\n\n|cffaaffaa右键选择宠物种类。|r\n宏：/WARLOCK_SUMMON 切换（on 开 / off 关）", saveVariable = "SS_TK_SUMMON", section = "功能", defaultState = true,
               onRightClick = function() if WR_WarlockAffl then WR_WarlockAffl.ShowOptions("SS_TK_SUMMON") end end },
             { row = 1, column = 5, IconID = 132293, text = "|cff9482C9切换目标|r", tooltipText = "开启后，自动切换到最近的可攻击目标", saveVariable = "SS_TK_TAB", section = "功能", defaultState = true },
+            -- ★ 2026-11-23 移植：施法排程（DOT 回执排程 / 起手顺序 / 夜幕 / 低血吸血 / 宠物攻击）
+            { row = 5, column = 1, IconID = "Interface\\Icons\\Spell_Shadow_ShadowPact", text = "|cff9482C9施法排程|r", tooltipText = "无限服战斗中目标光环读不到：按「施法回执 + 名义时长」记 DOT，不会每 tick 重推同一个 DOT。\n\n起手顺序：|cff00adf0献祭|r → |cff00adf0腐蚀术|r → |cff00adf0灾祸|r，每一步等施法回执再推进。\n|cff00adf0夜幕|r：有暗影冥思就瞬发暗影箭。\n|cff00adf0低血吸血|r / |cff00adf0分流后吸血|r：保命与把分流的血吸回来。\n|cff00adf0宠物攻击|r：宠物没在打当前目标时推荐动作位 30。\n\n|cffaaffaa右键打开设置。|r\n调试：/wlkprt aff", saveVariable = "SS_TK_PORT", section = "功能", defaultState = true,
+              onRightClick = function() if WR_WarlockAffl then WR_WarlockAffl.ShowOptions("SS_TK_PORT") end end },
             -- ===== 插入（截图：死亡缠绕/恐惧术/恐惧嚎叫/地狱烈焰/火焰之雨/生命通道/生命分流）=====
             { row = 2, column = 1, IconID = "Interface\\Icons\\Spell_Shadow_Deathcoil", text = "|cff9482C9插入|r", tooltipText = "插入|cff00adf0死亡缠绕|r（一次性，放完自关）", saveVariable = "SS_TK_CRSWCR", section = "插入", defaultState = false },
             { row = 2, column = 2, IconID = "Interface\\Icons\\Spell_Shadow_Possession", text = "|cff9482C9插入|r", tooltipText = "插入|cff00adf0恐惧术|r（一次性，放完自关）", saveVariable = "SS_TK_CRKJ", section = "插入", defaultState = false },
@@ -163,6 +166,9 @@ Warlock_Menu = {
             { row = 1, column = 2, IconID = "Interface\\Icons\\Spell_Shadow_Shadowbolt", text = "|cff9482C9读条引导|r", tooltipText = "读条引导总开关：开着时按右键里勾上的技能放引导、读条类技能。\n\n引导类：|cff00adf0吸取灵魂|r/|cff00adf0吸取生命|r；读条类从上到下就是先后：|cff00adf0灵魂之火|r → |cff00adf0灼热之痛|r，最后用|cff00adf0暗影箭|r填充。\n\n|cffaaffaa右键打开读条引导设置（血量门槛）。|r\n宏：/WARLOCKCAST 切换（on 开 / off 关）", saveVariable = "SS_EM_CAST", section = "功能", defaultState = true,
               onRightClick = function() if WR_WarlockDemo then WR_WarlockDemo.ShowOptions("SS_EM_CAST") end end },
             { row = 1, column = 3, IconID = 132293, text = "|cff9482C9切换目标|r", tooltipText = "开启后，自动切换到最近的可攻击目标", saveVariable = "SS_EM_TAB", section = "功能", defaultState = true },
+            -- ★ 2026-11-23 移植：施法排程（DOT 回执排程 / 起手顺序 / 夜幕 / 灵魂链接 / 诅咒增幅 / 宠物攻击）
+            { row = 5, column = 1, IconID = "Interface\\Icons\\Spell_Shadow_ShadowPact", text = "|cff9482C9施法排程|r", tooltipText = "无限服战斗中目标光环读不到：按「施法回执 + 名义时长」记 DOT，不会每 tick 重推同一个 DOT。\n\n起手顺序：|cff00adf0献祭|r → |cff00adf0腐蚀术|r → |cff00adf0灾祸|r。\n|cff00adf0灵魂链接|r：已学、宠物活着、身上没有才补（动作位 31）。\n|cff00adf0诅咒增幅|r：已学且身上没有增幅先补（动作位 83）。\n|cff00adf0夜幕|r：有暗影冥思就瞬发暗影箭。\n\n|cffaaffaa右键打开设置。|r\n调试：/wlkprt demo", saveVariable = "SS_EM_PORT", section = "功能", defaultState = true,
+              onRightClick = function() if WR_WarlockDemo then WR_WarlockDemo.ShowOptions("SS_EM_PORT") end end },
             -- ===== 插入 =====
             { row = 2, column = 1, IconID = "Interface\\Icons\\Spell_Shadow_Ragingscream", text = "|cff9482C9护甲|r", tooltipText = "护甲功能：身上没有右键里选中的那种甲就自动补上（|cff00adf0恶魔皮肤|r/|cff00adf0魔甲术|r 二选一）；战斗内外都补。\n\n|cffaaffaa右键选择护甲种类。|r\n宏：/WARLOCKARMOR 切换（on 开 / off 关）", saveVariable = "SS_EM_ARMOR", section = "插入", defaultState = true,
               onRightClick = function() if WR_WarlockDemo then WR_WarlockDemo.ShowOptions("SS_EM_ARMOR") end end },
@@ -257,6 +263,9 @@ Warlock_Menu = {
               onRightClick = function() if WR_WarlockDest then WR_WarlockDest.ShowOptions("SS_HM_SUMMON") end end },
             { row = 1, column = 5, IconID = 132293, text = "|cff9482C9切换目标|r", tooltipText = "开启后，自动切换到最近的可攻击目标", saveVariable = "SS_HM_TAB", section = "功能", defaultState = true },
             { row = 1, column = 6, IconID = 136189, showSpell = "暗影灼烧", text = "|cff9482C9暗灼|r", tooltipText = "暗灼：目标血量低于20%时自动打|cff00adf0暗影灼烧|r（斩杀，需毁灭天赋；没学会不会提示）", saveVariable = "SS_HM_AZS", section = "功能", defaultState = true },
+            -- ★ 2026-11-23 移植：施法排程（DOT 回执排程 / 起手顺序 / 夜幕 / 燃烧末段 / 暗灼收尾 / 宠物攻击）
+            { row = 5, column = 1, IconID = "Interface\\Icons\\Spell_Shadow_ShadowPact", text = "|cff9482C9施法排程|r", tooltipText = "无限服战斗中目标光环读不到：按「施法回执 + 名义时长」记 DOT，不会每 tick 重推同一个 DOT。\n\n起手顺序：|cff00adf0献祭|r → |cff00adf0腐蚀术|r → |cff00adf0灾祸|r。\n|cff00adf0燃烧末段|r：献祭剩余 ≤1.2 秒或目标将死才收尾，不剪断最后一跳。\n|cff00adf0暗灼收尾|r：低血 / 1.65 秒内死 / 移动空档。\n|cff00adf0夜幕|r：有暗影冥思就瞬发暗影箭。\n\n|cffaaffaa右键打开设置。|r\n调试：/wlkprt dest", saveVariable = "SS_HM_PORT", section = "功能", defaultState = true,
+              onRightClick = function() if WR_WarlockDest then WR_WarlockDest.ShowOptions("SS_HM_PORT") end end },
             -- ===== 插入（截图：浩劫/死亡缠绕/恐惧术/恐惧嚎叫/地狱烈焰/火焰之雨/生命通道/生命分流）=====
             { row = 2, column = 1, IconID = 136122, showSpell = "浩劫诅咒", text = "|cff9482C9插入|r", tooltipText = "插入|cff00adf0浩劫诅咒|r（一次性，放完自关）", saveVariable = "SS_HM_CRHJ", section = "插入", defaultState = false },
             { row = 2, column = 2, IconID = "Interface\\Icons\\Spell_Shadow_Deathcoil", text = "|cff9482C9插入|r", tooltipText = "插入|cff00adf0死亡缠绕|r（一次性，放完自关）", saveVariable = "SS_HM_CRSWCR", section = "插入", defaultState = false },

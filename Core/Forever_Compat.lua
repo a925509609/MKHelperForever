@@ -56,6 +56,213 @@ function WR_ScreenTextNoticeEnabled()
 end
 
 -- ============================================================
+-- ★ 0.5. 事件驱动光环快照 (Aura Snapshot)
+-- ------------------------------------------------------------
+-- 针对战斗中 Lua Taint 导致 GetAuraDataByIndex 等 API 被拦截的问题。
+-- 方案：在 UNIT_AURA 事件触发时（由引擎驱动，拦截率低）将光环状态
+--       快照到本地内存表，业务层在 Tick 中只读快照。
+--
+-- ★ 2026-11-23：快照结构升级为记录表，供清洁术等业务做「零 API」判定：
+--   WR_AuraSnapshot[unit] = {
+--       ids         = { [spellId] = true },   -- 全部光环（增益 + 减益）
+--       names       = { [auraName] = true },
+--       debuffIds   = { [spellId] = true },   -- 仅 HARMFUL
+--       debuffNames = { [auraName] = true },
+--       cleanse     = true/false,             -- HARMFUL 中是否有中毒 / 疾病 / 魔法
+--       count       = n,                      -- 记录到的光环条数
+--       at          = GetTime(),              -- 快照时间
+--       valid       = true/false,             -- 至少一路读取成功
+--       debuffValid = true/false,             -- HARMFUL 这一路读取成功（判无的必要条件）
+--       buffValid   = true/false,             -- HELPFUL 这一路读取成功
+--   }
+--   valid=false / debuffValid=false 表示这次读取被拒（典型：受限战斗），
+--   业务层不得据此判「没有」。
+-- ============================================================
+WR_AuraSnapshot = WR_AuraSnapshot or {}
+
+local function WR_Forever_SnapshotIsSecret(v)
+    if issecretvalue ~= nil then
+        local ok, sec = pcall(issecretvalue, v)
+        if ok and sec == true then return true end
+    end
+    if WR_IsSecretValue ~= nil then
+        local ok, sec = pcall(WR_IsSecretValue, v)
+        if ok and sec == true then return true end
+    end
+    return false
+end
+
+local function WR_Forever_SnapshotDispelKind(v)
+    if type(v) ~= "string" then return nil end
+    if WR_Forever_SnapshotIsSecret(v) then return nil end
+    local ok, s = pcall(string.lower, v)
+    if not ok or type(s) ~= "string" then return nil end
+    if WR_Forever_SnapshotIsSecret(s) then return nil end
+    local okCmp, kind = pcall(function()
+        if s == "poison" or s == "中毒" then return "poison" end
+        if s == "disease" or s == "疾病" then return "disease" end
+        if s == "magic" or s == "魔法" then return "magic" end
+        return nil
+    end)
+    if okCmp then return kind end
+    return nil
+end
+
+-- 遍历一个过滤组（HARMFUL / HELPFUL）并写入 rec。
+-- 返回 true = 完整读完；false = 读取被拒 / 中途异常（此路不可信）。
+local function WR_Forever_SnapshotCollect(unit, filter, rec, isDebuff)
+    local cu = C_UnitAuras
+    if type(cu) ~= "table" or type(cu.GetAuraDataByIndex) ~= "function" then return false end
+    for i = 1, 255 do
+        local okCall, data = pcall(cu.GetAuraDataByIndex, unit, i, filter)
+        if not okCall then return false end
+        -- auraData 可能是 secret 表：连 data == nil 都必须包 pcall
+        local okNil, isNil = pcall(function() return data == nil end)
+        if not okNil then return false end
+        if isNil then return true end
+        local okType, isData = pcall(function()
+            local t = type(data)
+            return t == "table" or t == "userdata"
+        end)
+        if not okType then return false end
+        if not isData then return true end
+        rec.total = (rec.total or 0) + 1
+
+        local okId, sid = pcall(function() return data.spellId end)
+        if okId and type(sid) == "number" and not WR_Forever_SnapshotIsSecret(sid) then
+            local okPos, pos = pcall(function() return sid > 0 end)
+            if okPos and pos then
+                rec.ids[sid] = true
+                if isDebuff then rec.debuffIds[sid] = true end
+            end
+        end
+
+        local okName, nm = pcall(function() return data.name end)
+        if okName and type(nm) == "string" and not WR_Forever_SnapshotIsSecret(nm) then
+            local okStr, goodName = pcall(function() return nm ~= "" end)
+            if okStr and goodName then
+                rec.names[nm] = true
+                if isDebuff then rec.debuffNames[nm] = true end
+            end
+        end
+
+        if isDebuff then
+            local okDisp, dn = pcall(function() return data.dispelName end)
+            if okDisp then
+                local kind = WR_Forever_SnapshotDispelKind(dn)
+                if kind ~= nil then rec.cleanse = true end
+            end
+        end
+    end
+    return false -- 超过 255 条视为不完整（正常单位不可能这么多）
+end
+
+local function WR_Forever_SnapshotAuras(unit)
+    if type(unit) ~= "string" or unit == "" then return false end
+    if type(C_UnitAuras) ~= "table" or type(C_UnitAuras.GetAuraDataByIndex) ~= "function" then
+        return false
+    end
+    local rec = {
+        ids = {}, names = {}, debuffIds = {}, debuffNames = {},
+        cleanse = false, count = 0, total = 0, at = GetTime(),
+        valid = false, debuffValid = false, buffValid = false,
+    }
+    rec.debuffValid = WR_Forever_SnapshotCollect(unit, "HARMFUL", rec, true)
+    rec.buffValid = WR_Forever_SnapshotCollect(unit, "HELPFUL", rec, false)
+    rec.valid = rec.debuffValid or rec.buffValid
+    rec.count = rec.total
+    WR_AuraSnapshot[unit] = rec
+    return rec.valid
+end
+_G.WR_Forever_SnapshotAuras = WR_Forever_SnapshotAuras
+
+-- 刷新一个单位的快照（供业务层在「从未收到 UNIT_AURA」时手动补一次）
+function WR_Forever_AuraSnapshotRefresh(unit)
+    return WR_Forever_SnapshotAuras(unit)
+end
+_G.WR_Forever_AuraSnapshotRefresh = WR_Forever_AuraSnapshotRefresh
+
+-- 读取快照记录（只读；供业务层判定 / 诊断）
+function WR_Forever_AuraSnapshotInfo(unit)
+    local rec = WR_AuraSnapshot[unit]
+    if type(rec) ~= "table" then return nil end
+    return rec
+end
+_G.WR_Forever_AuraSnapshotInfo = WR_Forever_AuraSnapshotInfo
+
+-- 清洁术专用：HARMFUL 快照里是否存在中毒/疾病/魔法。
+--   true  = 有（肯定证据）
+--   false = HARMFUL 读取完整且明确没有
+--   nil   = HARMFUL 读取不可信（受限 / 被拒 / 从未建立）
+function WR_Forever_AuraSnapshotCleansePresent(unit)
+    local rec = WR_AuraSnapshot[unit]
+    if type(rec) ~= "table" or rec.debuffValid ~= true then return nil end
+    return rec.cleanse == true
+end
+_G.WR_Forever_AuraSnapshotCleansePresent = WR_Forever_AuraSnapshotCleansePresent
+
+-- 兼容性查询接口：优先读快照，快照没有则返回 nil（未知），不返回 false。
+-- ids 同时支持数组表与 map 表（[spellId] = true / "kind"）。
+function WR_Forever_AuraSnapshotPresence(unit, name, ids)
+    local rec = WR_AuraSnapshot[unit]
+    if type(rec) ~= "table" then return nil end
+    if type(ids) == "table" then
+        -- 同时兼容：数组表 {17, 18}（键=序号，值=spellId）与
+        -- map 表 {[17]=true} / {[17]="magic"}（键=spellId，值=类型）
+        for k, v in pairs(ids) do
+            if type(k) == "number" and rec.ids[k] then return true end
+            if type(v) == "number" and rec.ids[v] then return true end
+        end
+    end
+    if type(name) == "string" and rec.names[name] then return true end
+    return nil
+end
+_G.WR_Forever_AuraSnapshotPresence = WR_Forever_AuraSnapshotPresence
+
+-- 批量刷新当前已知单位（登录 / 切图 / 队伍变化 / 目标变化时补快照）
+local function WR_Forever_SnapshotKnownUnits()
+    local units = { "player", "target", "focus", "mouseover" }
+    for i = 1, 4 do units[#units + 1] = "party" .. i end
+    for i = 1, 40 do units[#units + 1] = "raid" .. i end
+    for i = 1, #units do
+        local u = units[i]
+        local ok, exists = pcall(UnitExists, u)
+        if ok and exists == true then
+            WR_Forever_SnapshotAuras(u)
+        end
+    end
+end
+
+-- 注册事件监听（整个会话只建一次）
+if type(CreateFrame) == "function" then
+    local auraFrame = CreateFrame("Frame")
+    if auraFrame ~= nil then
+        auraFrame:RegisterEvent("UNIT_AURA")
+        auraFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        auraFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+        auraFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+        auraFrame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+        auraFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+        auraFrame:SetScript("OnEvent", function(self, event, unit)
+            if event == "UNIT_AURA" then
+                WR_Forever_SnapshotAuras(unit)
+            elseif event == "PLAYER_TARGET_CHANGED" then
+                WR_AuraSnapshot["target"] = nil
+                WR_Forever_SnapshotAuras("target")
+            elseif event == "PLAYER_FOCUS_CHANGED" then
+                WR_AuraSnapshot["focus"] = nil
+                WR_Forever_SnapshotAuras("focus")
+            elseif event == "UPDATE_MOUSEOVER_UNIT" then
+                WR_AuraSnapshot["mouseover"] = nil
+                WR_Forever_SnapshotAuras("mouseover")
+            else
+                WR_Forever_SnapshotKnownUnits()
+            end
+        end)
+    end
+end
+
+-- ============================================================
 -- ★ 0. 旧光环 API 兜底（UnitBuff / UnitDebuff）
 -- ------------------------------------------------------------
 -- 背景：无限使用与正式服 Mainline 12.1.5 同源的 UI 架构，经典期的

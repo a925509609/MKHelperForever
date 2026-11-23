@@ -38,6 +38,19 @@ Hunter_Menu = {
                 saveVariable = "LR_SWL_DCMZ",
                 defaultID = 1,
             },
+            -- 兽王钉刺选择
+            {
+                text = "|cffABD473钉刺选择|r",
+                menuItems = {
+                    { text = "|cffABD473毒蛇钉刺|r" },
+                    { text = "|cffABD473毒蝎钉刺|r" },
+                    { text = "|cffABD473蝰蛇钉刺|r" },
+                    { text = "|cffABD473禁用|r" },
+                },
+                tooltipText = "兽王起手钉刺：1=毒蛇 / 2=毒蝎 / 3=蝰蛇 / 4=禁用。仍需勾选「毒蛇钉刺」总开关；蝰蛇只在目标有法力时施放。",
+                saveVariable = "LR_SWL_BM_STING_MODE",
+                defaultID = 1,
+            },
             -- 喝红药（拉条）
             {
                 text = "|cffABD473喝红药|r",
@@ -78,6 +91,7 @@ Hunter_Menu = {
             { row = 1, column = 4, IconID = "Interface\\Icons\\Ability_Hunter_SniperShot", text = "|cffABD473印记|r", tooltipText = "猎人印记总开关：目标身上没有猎人印记就自动补。\n\n右键：只打首领。\n宏：/HUNTER_MARK 切换（后面加 on 开、off 关）", saveVariable = "LR_SWL_MARK_ON", section = "功能", defaultState = true,
               onRightClick = function() if WR_HunterBM then WR_HunterBM.ShowOptions("LR_SWL_MARK_ON") end end },
             { row = 2, column = 1, IconID = 132293, text = "|cffABD473切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "LR_SWL_TAB", section = "功能", defaultState = true },
+            { row = 2, column = 2, IconID = 132293, text = "|cffABD473自动转火|r", tooltipText = "目标切换后，用动作位 199 的宏把自动射击重新对准当前目标；不会在已对准时重复按。", saveVariable = "LR_SWL_RS_RETARGET", section = "功能", defaultState = true },
 
             -- 爆发（截图：急速 / 狂野 / 种族爆发）
             { row = 1, column = 1, IconID = "Interface\\Icons\\Ability_Hunter_RapidKilling", text = "|cffABD473急速|r", tooltipText = "自动使用急速射击（CD 好且身上没有急速射击 buff 时）。\n右键：只打首领。\n宏：/HUNTER_RAPID 切换（后面加 on 开、off 关）", saveVariable = "LR_SWL_ZDJSSJ", section = "爆发", defaultState = true,
@@ -167,6 +181,7 @@ Hunter_Menu = {
             { row = 2, column = 1, IconID = 132293, text = "|cffABD473切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "LR_SJL_TAB", section = "功能", defaultState = true },
             { row = 2, column = 2, IconID = "Interface\\Icons\\Ability_Hunter_SniperShot", text = "|cffABD473强击|r", tooltipText = "强击光环总开关：自己身上没有强击光环就自动补（30 分钟团队攻强增益）。\n\n右键：额外条件。\n宏：/HUNTER_QS 切换（后面加 on 开、off 关）", saveVariable = "LR_SJL_QSGH_ON", section = "功能", defaultState = true,
               onRightClick = function() if WR_HunterMM then WR_HunterMM.ShowOptions("LR_SJL_QSGH_ON") end end },
+            { row = 2, column = 3, IconID = 132293, text = "|cffABD473自动转火|r", tooltipText = "目标切换后，用动作位 199 的宏把自动射击重新对准当前目标；不会在已对准时重复按。", saveVariable = "LR_SJL_RS_RETARGET", section = "功能", defaultState = true },
 
             -- 爆发（截图：急速 / 种族爆发）
             { row = 1, column = 1, IconID = "Interface\\Icons\\Ability_Hunter_RapidKilling", text = "|cffABD473急速|r", tooltipText = "自动使用急速射击（CD 好且身上没有急速射击 buff 时）。\n右键：只打首领。\n宏：/HUNTER_RAPID 切换（后面加 on 开、off 关）", saveVariable = "LR_SJL_ZDJSSJ", section = "爆发", defaultState = true,
@@ -251,6 +266,7 @@ Hunter_Menu = {
             { row = 1, column = 4, IconID = "Interface\\Icons\\Ability_Hunter_SniperShot", text = "|cffABD473印记|r", tooltipText = "猎人印记总开关：目标身上没有猎人印记就自动补。\n\n右键：只打首领。\n宏：/HUNTER_MARK 切换（后面加 on 开、off 关）", saveVariable = "LR_SCL_MARK_ON", section = "功能", defaultState = true,
               onRightClick = function() if WR_HunterSV then WR_HunterSV.ShowOptions("LR_SCL_MARK_ON") end end },
             { row = 2, column = 1, IconID = 132293, text = "|cffABD473切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "LR_SCL_TAB", section = "功能", defaultState = true },
+            { row = 2, column = 2, IconID = 132293, text = "|cffABD473自动转火|r", tooltipText = "目标切换后，用动作位 199 的宏把自动射击重新对准当前目标；不会在已对准时重复按。", saveVariable = "LR_SCL_RS_RETARGET", section = "功能", defaultState = true },
 
             -- 爆发（截图：急速 / 种族爆发）
             { row = 1, column = 1, IconID = "Interface\\Icons\\Ability_Hunter_RapidKilling", text = "|cffABD473急速|r", tooltipText = "自动使用急速射击（CD 好且身上没有急速射击 buff 时）。\n右键：只打首领。\n宏：/HUNTER_RAPID 切换（后面加 on 开、off 关）", saveVariable = "LR_SCL_ZDJSSJ", section = "爆发", defaultState = true,

@@ -5404,6 +5404,693 @@ local function WR_PaladinForever_CleanseProbeEnsure(unit)
     return rec
 end
 
+-- ============================================================
+-- ★★★ 2026-11-23 四十五次修复：清洁术「引擎光环槽位」存在性通道
+-- ------------------------------------------------------------
+-- 真机 /FH_QJS_DEBUG 实证（防骑，战斗中中毒）：
+--   · 快照=0条/减益不可读 → CleanseSnapshotHits 恒 nil；
+--   · GetAuraDataByIndex / GetAuraSlots / ForEachAura 全部抛
+--     "Auras cannot be accessed when secret while tainted by 'MKHelperForever'"；
+--   · 旧探测容器能 AddAuraGroup，但 GetAuraGroup 不在 inbound 公开表，
+--     拿不回组对象 → 所有「数组内帧」的通道结构性失效；
+--   · 结果：UnitHasDispel 在快照分支末尾直接 false，战斗中一次都不驱。
+--
+-- 槽位（AuraSlot）为什么能绕开：
+--   1. AddAuraSlot / GetAuraSlotFrame 是 CustomAuraContainer 的公开 inbound 方法；
+--   2. 过滤串 "HARMFUL|RAID" 由引擎 C 侧求值。暴雪 AuraUtil.AuraFilters 原文：
+--        RAID = "Include only helpful auras the player can apply and harmful
+--                auras the player can dispel"
+--      圣骑士只会命中中毒 / 疾病 / 魔法，诅咒 / 流血由引擎自己排除；
+--   3. 插件不读 name / spellId / dispelName / 图集；IsShown / HasAuraInstance
+--      只作 0.5 秒节流兜底，且只接受普通布尔，secret 一律丢弃。
+--
+-- ★★★ 2026-11-23 二次修正（关键）：私有 owner 回调用不了。
+--   InitializeAuraSlotFrame / ClearAuraSlotFrame 定义在
+--   ManagedAuraContainerPrivateMixin，而 inbound 容器只有
+--   ManagedAuraContainerInboundMixin（不含 Private）——和 GetAuraGroup 一样，
+--   插件侧 type(frame.InitializeAuraSlotFrame) 恒 nil，hook 必然失败。
+--
+--   可用观测点是「引擎按钮自己的可见性」：
+--     · AddAuraSlot 返回 auraFrame（inbound 按钮对象）；
+--     · initializeFrame 是按钮封存前唯一的写窗口，在里面 HookScript
+--       OnShow / OnHide；
+--     · 引擎有可驱散减益 → InitializeAuraSlotFrame → SetAuraInstance →
+--       ApplyVisibility → SetShown(secretwrap(true)) → auraFrame:Show()；
+--     · 减益清空 → ClearAuraSlotFrame → ClearAuraInstance →
+--       ApplyVisibility(false) → auraFrame:Hide()；
+--     · OnShow / OnHide 不带任何参数，回调里只写普通布尔，不读光环字段。
+--
+-- 装配顺序（Salve / Grid2 生产实证，不能换）：
+--   CreateFrame("AuraContainer", ..., "CustomAuraContainerTemplate")
+--     → Show（ShouldRegisterForDynamicEvents = IsVisible() and IsEnabled()）
+--     → AddAuraSlot(key, "HARMFUL|RAID", { initializeFrame = 几何 + 按钮脚本 })
+--     → SetUnit(unit)（Camelot 顺序：AddAuraSlot → SetUnit）
+--     → SetEnabled(false/true) 最后（强制重走事件注册 + 全量解析）
+--
+-- 战斗内绝不能首次 CreateFrame / 启用容器：Salve 源码注明这是 pcall 抓不住的
+--   硬错误。这里用 InCombatLockdown + IsEncounterInProgress 双门禁推迟装配；
+--   战斗内只复用已建好的容器，单位 token 永久绑定，不做 SetUnit 重绑。
+-- ============================================================
+WR_PaladinForever_CleanseSlot = WR_PaladinForever_CleanseSlot or {}
+WR_PaladinForever_CleanseSlotRetryAt = WR_PaladinForever_CleanseSlotRetryAt or {}
+WR_PaladinForever_CLEANSE_SLOT_KEY = "WR_CLEANSE_SLOT"
+WR_PaladinForever_CLEANSE_SLOT_FILTER = "HARMFUL|RAID"
+WR_PaladinForever_CLEANSE_SLOT_UNITS = {
+    "player", "target", "focus", "mouseover",
+    "party1", "party2", "party3", "party4",
+}
+WR_PaladinForever_CLEANSE_SLOT_MAX_TRIES = 3
+
+-- ★★★ 2026-11-23 四十六次修复：清洁术「渲染指示块」兜底通道
+--   AuraContainer 按钮带 DenyTaintedAccessWhenAurasAreSecret：战斗中光环为
+--   secret 时，tainted 代码对按钮的 HookScript / IsShown 都可能被拒。
+--   但引擎自己仍会按「有无我方可驱散减益」Show/Hide 按钮。
+--   把 player 槽位放到客户区左上固定点、填成 43 号色，AHK 直接读像素：
+--     有可驱散减益 = 0x843888；没有 = 常驻黑底 0x000000。
+--   该通道不经过任何 Lua 光环读取，也不依赖 OnShow 回调。
+--   坐标与 AHK 的 CleanseOffsetX/Y 对应：
+--     块 10×10，左上角客户区 (0,60)，AHK 采样 (1,63)。
+--
+-- ★ 四十七次修正：容器本体就是 10×10 定位框（TOOLTIP 层 + 常驻黑底），
+--   引擎按钮 SetAllPoints(容器)。不再把按钮锚到 UIParent —— 容器外的锚点
+--   可能被引擎 layout 回收，且战斗中按钮的 SetPoint/SetSize 会被
+--   DenyTaintedAccessWhenAurasAreSecret 拒绝；黑底与按钮同容器，层级确定。
+WR_PaladinForever_CLEANSE_INDICATOR = WR_PaladinForever_CLEANSE_INDICATOR or {
+    enabled = true,
+    x = 0, y = 60, size = 10, color = 0x843888, level = 1,
+    -- /FH_QJS_IND 强制亮块：只用于验证「Lua 色块 → AHK 取色 → 发键」链路。
+    force = false,
+}
+
+-- 指示块专用过滤：只要「我本人能驱散」的减益。
+-- RAID_PLAYER_DISPELLABLE 是本服 EUI 制作生产代码里的 by-me 令牌
+-- （EUI_RaidFrames_Update.lua: "the engine returns only player-dispellable auras"），
+-- 圣骑士只会命中中毒 / 疾病 / 魔法；诅咒 / 流血 / 不可驱散首領机制不会亮块。
+WR_PaladinForever_CLEANSE_INDICATOR_FILTER = "HARMFUL|RAID_PLAYER_DISPELLABLE"
+
+local function WR_PaladinForever_CleanseIndicatorScale()
+    local s = 1
+    if UIParent ~= nil and type(UIParent.GetEffectiveScale) == "function" then
+        local ok, v = pcall(UIParent.GetEffectiveScale, UIParent)
+        if ok and type(v) == "number" and v > 0 then s = v end
+    end
+    return s
+end
+
+-- 色表值与 Core/UI_ColorFrame.lua 的 PIG_BGRtoBGR 同序：
+-- 高字节先写给 SetColorTexture 的 r，屏幕 RGB 恰好等于色表值。
+local function WR_PaladinForever_CleanseIndicatorRGB()
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR or {}
+    local color = tonumber(cfg.color) or 0x843888
+    local b = math.floor(color / 0x10000) % 0x100 / 255
+    local g = math.floor(color / 0x100) % 0x100 / 255
+    local r = color % 0x100 / 255
+    return b, g, r
+end
+
+-- 常驻底色：正常 = 纯黑；/FH_QJS_IND 强制 = 43 号色。
+-- 只写自己创建的 BACKGROUND 纹理，不碰 AuraButton。
+local function WR_PaladinForever_CleanseIndicatorPaint()
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR or {}
+    local touched = false
+    local function paintTexture(tex)
+        if tex == nil or type(tex.SetColorTexture) ~= "function" then return false end
+        local ok = pcall(function()
+            if cfg.force == true then
+                local b, g, r = WR_PaladinForever_CleanseIndicatorRGB()
+                tex:SetColorTexture(b, g, r, 1)
+            else
+                tex:SetColorTexture(0, 0, 0, 1)
+            end
+        end)
+        return ok
+    end
+    -- 黑底 guard 也一起上色：容器被引擎隐藏时，AHK 仍能读到紫/黑。
+    local guard = _G.WR_CleanseIndicatorGuard
+    if guard ~= nil and paintTexture(guard.WR_GuardTexture) then touched = true end
+    for _, rec in pairs(WR_PaladinForever_CleanseSlot or {}) do
+        if type(rec) == "table" and rec.indicator == true and rec.frame ~= nil then
+            local bg = rec.frame.WR_IndicatorBackground
+            if paintTexture(bg) then touched = true end
+        end
+    end
+    return touched
+end
+_G.WR_PaladinForever_CleanseIndicatorPaint = WR_PaladinForever_CleanseIndicatorPaint
+
+local function WR_PaladinForever_CleanseIndicatorEnabled()
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR
+    if type(cfg) ~= "table" or cfg.enabled == false then return false end
+    -- 只有「自己」清洁术被面板允许时才亮指示块；目标/指向仍走原槽位通道。
+    local mode = tonumber(PigSet and PigSet.FH_QJS) or 5
+    if mode == 3 or mode == 4 then return false end
+    if PigSet and PigSet.FH_QJS_Player == false then return false end
+    return true
+end
+
+local function WR_PaladinForever_CleanseIndicatorEnsureGuard()
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR
+    if type(cfg) ~= "table" or cfg.enabled == false then return nil end
+    local g = _G.WR_CleanseIndicatorGuard
+    if g == nil and type(CreateFrame) == "function" and UIParent ~= nil then
+        local ok, frame = pcall(CreateFrame, "Frame", "WR_CleanseIndicatorGuard", UIParent)
+        if ok and frame ~= nil then
+            g = frame
+            pcall(function()
+                g:SetFrameStrata("TOOLTIP")
+                -- 黑底只负责「没有减益」时的底色，必须压在指示块容器下面。
+                g:SetFrameLevel(0)
+                local tex = g:CreateTexture(nil, "BACKGROUND")
+                tex:SetAllPoints(g)
+                tex:SetColorTexture(0, 0, 0, 1)
+                g.WR_GuardTexture = tex
+                g:Show()
+            end)
+            _G.WR_CleanseIndicatorGuard = g
+        end
+    end
+    return g
+end
+
+-- 战斗中不碰任何 AuraContainer / AuraButton 的几何：
+-- 12.1 的 DenyTaintedAccessWhenAurasAreSecret 会拒绝 SetPoint / SetSize，
+-- 而 ClearAllPoints 成功、SetPoint 失败会把按钮变成「无锚点」→ 永久不可见。
+local function WR_PaladinForever_CleanseIndicatorBlocked()
+    local ok, combat = pcall(function()
+        return type(InCombatLockdown) == "function" and InCombatLockdown() == true
+    end)
+    if ok and combat then return true end
+    local okE, encounter = pcall(function()
+        return type(IsEncounterInProgress) == "function" and IsEncounterInProgress() == true
+    end)
+    return okE and encounter == true
+end
+
+local WR_PaladinForever_CleanseIndicatorLastKey
+local function WR_PaladinForever_CleanseIndicatorLayout()
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR
+    if type(cfg) ~= "table" or cfg.enabled == false then
+        local g = _G.WR_CleanseIndicatorGuard
+        if g ~= nil and type(g.Hide) == "function" then pcall(g.Hide, g) end
+        return
+    end
+    if UIParent == nil then return end
+    if WR_PaladinForever_CleanseIndicatorBlocked() then return end
+    local s = WR_PaladinForever_CleanseIndicatorScale()
+    local size = (tonumber(cfg.size) or 10) / s
+    local px = (tonumber(cfg.x) or 0) / s
+    local py = -(tonumber(cfg.y) or 60) / s
+    local key = string.format("%.4f|%.4f|%.4f|%.4f", s, size, px, py)
+    if WR_PaladinForever_CleanseIndicatorLastKey == key then return end
+    WR_PaladinForever_CleanseIndicatorLastKey = key
+
+    local g = WR_PaladinForever_CleanseIndicatorEnsureGuard()
+    if g ~= nil then
+        pcall(function()
+            g:SetSize(size, size)
+            g:ClearAllPoints()
+            g:SetPoint("TOPLEFT", UIParent, "TOPLEFT", px, py)
+            g:Show()
+        end)
+    end
+
+    -- 只移动容器本体。容器是 10×10、TOOLTIP 层、带常驻黑底；
+    -- 引擎按钮铺满容器（initializeFrame 里 SetAllPoints），
+    -- 后续绝不再写按钮几何 —— 战斗中那些写操作会被拒绝。
+    for _, rec in pairs(WR_PaladinForever_CleanseSlot or {}) do
+        if type(rec) == "table" and rec.indicator == true and rec.frame ~= nil then
+            pcall(function()
+                local f = rec.frame
+                f:SetSize(size, size)
+                f:ClearAllPoints()
+                f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", px, py)
+                f:SetFrameStrata("TOOLTIP")
+                f:SetFrameLevel(tonumber(rec.indicatorFrameLevel) or 1)
+                if f.WR_IndicatorBackground ~= nil then
+                    f.WR_IndicatorBackground:SetAllPoints(f)
+                end
+            end)
+        end
+    end
+    pcall(WR_PaladinForever_CleanseIndicatorPaint)
+end
+_G.WR_PaladinForever_CleanseIndicatorLayout = WR_PaladinForever_CleanseIndicatorLayout
+
+local function WR_PaladinForever_CleanseSlotUnsafe()
+    local okC, combat = pcall(function()
+        return type(InCombatLockdown) == "function" and InCombatLockdown() == true
+    end)
+    if okC and combat then return true end
+    local okE, encounter = pcall(function()
+        return type(IsEncounterInProgress) == "function" and IsEncounterInProgress() == true
+    end)
+    if okE and encounter then return true end
+    return false
+end
+_G.WR_PaladinForever_CleanseSlotUnsafe = WR_PaladinForever_CleanseSlotUnsafe
+
+local function WR_PaladinForever_CleanseSlotLoadAddon()
+    local api = _G.C_AddOns
+    local isLoaded = api and api.IsAddOnLoaded or _G.IsAddOnLoaded
+    local load = api and api.LoadAddOn or _G.LoadAddOn
+    if type(load) ~= "function" then return false end
+    if type(isLoaded) == "function" then
+        local ok, loaded = pcall(isLoaded, "Blizzard_AuraContainer")
+        if ok and loaded == true then return true end
+    end
+    local okL, loaded = pcall(load, "Blizzard_AuraContainer")
+    if okL and loaded ~= false then return true end
+    -- 某些客户端 LoadAddOn 返回 nil 但实际已加载：交给后续方法校验。
+    return false
+end
+
+-- 只接受「普通布尔」：IsShown 的返回值在受限内容可能被 secret 包装，
+-- 一旦是 secret，比较/分支都会抛错。这里先 type 再 issecretvalue。
+local function WR_PaladinForever_CleanseSlotPlainBool(v)
+    if type(v) ~= "boolean" then return nil end
+    if type(issecretvalue) == "function" then
+        local ok, sec = pcall(issecretvalue, v)
+        if not ok or sec == true then return nil end
+    end
+    return v
+end
+
+-- 把「引擎按钮显示/隐藏」翻译成 rec.hit。
+-- OnShow  = 引擎确认该单位此刻挂着至少一条「我本人能驱散」的减益；
+-- OnHide  = 该槽位已清空。
+-- HookScript 必须在 initializeFrame 里调用（封存后写操作会被拒绝）。
+local function WR_PaladinForever_CleanseSlotBindButton(rec, button)
+    if type(rec) ~= "table" or button == nil then return false end
+    local function onShow()
+        rec.hit = true
+        rec.hitAt = GetTime()
+        rec.showCount = (rec.showCount or 0) + 1
+    end
+    local function onHide()
+        rec.hit = false
+        rec.hitAt = GetTime()
+        rec.hideCount = (rec.hideCount or 0) + 1
+    end
+    rec.button = button
+    if type(button.HookScript) == "function" then
+        local okS = pcall(button.HookScript, button, "OnShow", onShow)
+        local okH = pcall(button.HookScript, button, "OnHide", onHide)
+        if okS and okH then
+            -- HookScript 在个别封存对象上可能「返回成功但没挂上」。
+            -- GetScript 读不到不算失败（封存后属性访问可能被拒），
+            -- 只有明确读到 nil 才退回 SetScript。
+            local verified = true
+            local getScript = nil
+            pcall(function() getScript = button.GetScript end)
+            if type(getScript) == "function" then
+                local okG, fn = pcall(getScript, button, "OnShow")
+                if okG and fn == nil then verified = false end
+            end
+            if verified then return true end
+        end
+    end
+    -- 极老客户端没有 HookScript：退回 SetScript。自定义按钮模板本身不占用
+    -- OnShow / OnHide，覆盖不会破坏引擎逻辑。
+    if type(button.SetScript) == "function" then
+        local okS = pcall(button.SetScript, button, "OnShow", onShow)
+        local okH = pcall(button.SetScript, button, "OnHide", onHide)
+        if okS and okH then return true end
+    end
+    return false
+end
+
+-- initializeFrame 是按钮封存前唯一的合法写窗口：几何 / 鼠标 / 脚本都在这。
+local function WR_PaladinForever_CleanseSlotInitFrameFor(rec)
+    return function(button)
+        if button == nil or type(rec) ~= "table" then return end
+        pcall(function()
+            if rec.indicator == true then
+                -- 指示块：容器本身就是左上角 10×10 的定位框，按钮铺满容器。
+                -- 不在按钮上另设 UIParent 锚点：容器外的锚点会被引擎 layout 回收，
+                -- 且战斗中按钮的 SetPoint 会被 DenyTaintedAccessWhenAurasAreSecret 拒绝。
+                if rec.frame ~= nil and type(button.SetAllPoints) == "function" then
+                    button:SetAllPoints(rec.frame)
+                end
+                if type(button.SetFrameLevel) == "function" then
+                    button:SetFrameLevel(tonumber(rec.indicatorLevel) or 2)
+                end
+            else
+                if type(button.SetSize) == "function" then button:SetSize(1, 1) end
+                if rec.frame ~= nil and type(button.SetAllPoints) == "function" then
+                    button:SetAllPoints(rec.frame)
+                end
+            end
+            if type(button.SetMouseClickEnabled) == "function" then button:SetMouseClickEnabled(false) end
+            if type(button.SetMouseMotionEnabled) == "function" then button:SetMouseMotionEnabled(false) end
+            if type(button.EnableMouse) == "function" then button:EnableMouse(false) end
+        end)
+        if rec.indicator == true then
+            pcall(function()
+                if type(button.CreateTexture) == "function" then
+                    local tex = button:CreateTexture(nil, "OVERLAY", nil, 7)
+                    if tex ~= nil then
+                        tex:SetAllPoints(button)
+                        local color = tonumber(rec.indicatorColor)
+                            or tonumber(WR_PaladinForever_CLEANSE_INDICATOR.color) or 0x843888
+                        local b = math.floor(color / 0x10000) % 0x100 / 255
+                        local g = math.floor(color / 0x100) % 0x100 / 255
+                        local r = color % 0x100 / 255
+                        -- 与 Core/UI_ColorFrame.lua 的 PIG_BGRtoBGR 同序：
+                        -- 色表值按「蓝,绿,红」写进 SetColorTexture(r,g,b)，
+                        -- 屏幕 RGB 恰好等于色表值（0x843888）。
+                        tex:SetColorTexture(b, g, r, 1)
+                        button.WR_CleanseIndicatorTexture = tex
+                    end
+                end
+            end)
+        end
+        if WR_PaladinForever_CleanseSlotBindButton(rec, button) then
+            rec.hookOK = true
+        end
+    end
+end
+
+local function WR_PaladinForever_CleanseSlotDrop(rec)
+    if type(rec) ~= "table" then return end
+    if rec.frame ~= nil then
+        local frame = rec.frame
+        pcall(function()
+            if type(frame.SetEnabled) == "function" then frame:SetEnabled(false) end
+            if type(frame.Hide) == "function" then frame:Hide() end
+            if type(frame.SetParent) == "function" then frame:SetParent(nil) end
+        end)
+    end
+end
+
+function WR_PaladinForever_CleanseSlotEnsure(unit)
+    if type(unit) ~= "string" or unit == "" then return nil end
+    local slots = WR_PaladinForever_CleanseSlot
+    local rec = slots[unit]
+    if type(rec) == "table" and rec.ready == true then return rec end
+    if type(rec) == "table" and rec.dead == true then return nil end
+
+    local now = GetTime()
+    local retryAt = WR_PaladinForever_CleanseSlotRetryAt[unit]
+    if type(retryAt) == "number" and now < retryAt then return nil end
+    if WR_PaladinForever_CleanseSlotUnsafe() then return nil end
+    if type(CreateFrame) ~= "function" or UIParent == nil then return nil end
+
+    -- 第一次尝试：建容器。后续重试复用同一个容器，
+    -- 避免客户端永不回收 frame 导致每次失败都泄漏一棵对象树。
+    if type(rec) ~= "table" then
+        WR_PaladinForever_CleanseSlotLoadAddon()
+        local okF, frame = pcall(CreateFrame, "AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+        if not okF or frame == nil then
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = now + 5
+            return nil
+        end
+        if type(frame.AddAuraSlot) ~= "function"
+            or type(frame.SetUnit) ~= "function"
+            or type(frame.SetEnabled) ~= "function" then
+            pcall(function()
+                if type(frame.SetParent) == "function" then frame:SetParent(nil) end
+            end)
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = now + 5
+            return nil
+        end
+        local indicator = WR_PaladinForever_CleanseIndicatorEnabled() and unit == "player"
+        if indicator then
+            WR_PaladinForever_CleanseIndicatorEnsureGuard()
+        end
+        local indicatorCfg = WR_PaladinForever_CLEANSE_INDICATOR or {}
+        local indicatorLevel = tonumber(indicatorCfg.level) or 1
+        rec = {
+            unit = unit, frame = frame, hit = false, hookOK = false,
+            slotAdded = false, unitSet = false, enabled = false,
+            tries = 0, ready = false, dead = false,
+            indicator = indicator,
+            indicatorColor = indicator and (indicatorCfg.color or 0x843888) or nil,
+            indicatorLevel = indicator and (indicatorLevel + 1) or nil,
+            indicatorFrameLevel = indicator and indicatorLevel or nil,
+            filter = indicator and WR_PaladinForever_CLEANSE_INDICATOR_FILTER
+                or WR_PaladinForever_CLEANSE_SLOT_FILTER,
+        }
+        slots[unit] = rec
+
+        if indicator then
+            -- 指示块方案：容器本身就是左上角 10×10 的定位框，常驻黑底；
+            -- 引擎按钮 SetAllPoints(容器)，有「我方可驱散」减益时 Show，
+            -- 没减益时 Hide —— 露出的就是容器自己的黑底。
+            pcall(function()
+                local s = WR_PaladinForever_CleanseIndicatorScale()
+                local size = (tonumber(indicatorCfg.size) or 10) / s
+                local px = (tonumber(indicatorCfg.x) or 0) / s
+                local py = -(tonumber(indicatorCfg.y) or 60) / s
+                frame:SetSize(size, size)
+                frame:ClearAllPoints()
+                frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", px, py)
+                frame:SetFrameStrata("TOOLTIP")
+                frame:SetFrameLevel(indicatorLevel)
+                frame:EnableMouse(false)
+                local bg = frame:CreateTexture(nil, "BACKGROUND")
+                bg:SetAllPoints(frame)
+                bg:SetColorTexture(0, 0, 0, 1)
+                frame.WR_IndicatorBackground = bg
+            end)
+            pcall(WR_PaladinForever_CleanseIndicatorPaint)
+        else
+            -- 其余单位：容器远离屏幕 + 1×1。IsVisible() 仍为 true（不靠 alpha
+            -- 骗引擎），但引擎按钮不会出现在任何可见区域。
+            pcall(function()
+                if type(frame.SetSize) == "function" then frame:SetSize(1, 1) end
+                if type(frame.SetPoint) == "function" then
+                    frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -4000, 4000)
+                end
+                if type(frame.EnableMouse) == "function" then frame:EnableMouse(false) end
+                if type(frame.SetFrameStrata) == "function" then frame:SetFrameStrata("BACKGROUND") end
+            end)
+        end
+        pcall(frame.Show, frame)
+        pcall(frame.SetShown, frame, true)
+
+        -- 脚本钩子在 AddAuraSlot → initializeFrame 里装（见上方工厂）。
+        -- 这里不再 hook 容器：private owner 回调不在 inbound 表上。
+    end
+
+    -- 结构性失败重试 3 次即放弃，避免每 5 秒建一个永不回收的容器。
+    rec.tries = (rec.tries or 0) + 1
+    if rec.tries > WR_PaladinForever_CLEANSE_SLOT_MAX_TRIES then
+        WR_PaladinForever_CleanseSlotDrop(rec)
+        rec.dead = true
+        return nil
+    end
+
+    local frame = rec.frame
+    if not rec.slotAdded then
+        local okS, slot = pcall(frame.AddAuraSlot, frame,
+            WR_PaladinForever_CLEANSE_SLOT_KEY,
+            rec.filter or WR_PaladinForever_CLEANSE_SLOT_FILTER,
+            { initializeFrame = WR_PaladinForever_CleanseSlotInitFrameFor(rec) })
+        if not okS then
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = GetTime() + 5
+            return nil
+        end
+        if slot == nil and type(frame.GetAuraSlotFrame) == "function" then
+            -- 个别客户端 inbound 返回值被吞：用公开 getter 复核一次。
+            local okG, got = pcall(frame.GetAuraSlotFrame, frame, WR_PaladinForever_CLEANSE_SLOT_KEY)
+            if okG then slot = got end
+        end
+        -- initializeFrame 已经装好脚本时，即使句柄被吞也能工作；句柄只用于诊断。
+        if slot == nil and rec.hookOK ~= true and rec.indicator ~= true then
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = GetTime() + 5
+            return nil
+        end
+        rec.slotFrame = slot
+        rec.slotAdded = true
+    end
+
+    if not rec.unitSet then
+        local okU = pcall(frame.SetUnit, frame, unit)
+        if not okU then
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = GetTime() + 5
+            return nil
+        end
+        rec.unitSet = true
+    end
+
+    if not rec.enabled then
+        -- 模板默认 enabled=true 时 SetEnabled(true) 是 no-op；先关再开可强制
+        -- 走一次 UpdateEventRegistrations + UpdateAllAuras。只在脱战装配期执行。
+        pcall(frame.SetEnabled, frame, false)
+        local okE = pcall(frame.SetEnabled, frame, true)
+        if not okE then
+            WR_PaladinForever_CleanseSlotRetryAt[unit] = GetTime() + 5
+            return nil
+        end
+        rec.enabled = true
+    end
+
+    if type(frame.UpdateAllAuras) == "function" then
+        pcall(frame.UpdateAllAuras, frame)
+    end
+    -- 通道不可观测（脚本注册失败）时：普通单位标记 dead，UnitHasDispel
+    -- 回退快照层；但 player 指示块不依赖脚本钩子，必须保留容器，
+    -- 让引擎自己 Show/Hide 按钮，AHK 直接读像素。
+    if rec.hookOK ~= true and rec.indicator ~= true then
+        WR_PaladinForever_CleanseSlotDrop(rec)
+        rec.dead = true
+        return nil
+    end
+    rec.ready = true
+    WR_PaladinForever_CleanseSlotRetryAt[unit] = nil
+    return rec
+end
+_G.WR_PaladinForever_CleanseSlotEnsure = WR_PaladinForever_CleanseSlotEnsure
+
+-- 返回 true=引擎确认有「我本人能驱散」的减益 / false=引擎确认没有 / nil=容器未就绪
+function WR_PaladinForever_CleanseSlotPresence(unit)
+    if type(unit) ~= "string" or unit == "" then return nil end
+    local rec = WR_PaladinForever_CleanseSlot[unit]
+    if type(rec) ~= "table" or rec.ready ~= true then return nil end
+    if rec.hookOK ~= true then return nil end
+    -- ★ OnShow/OnHide 是主通道；若某次回调没有触发（例如按钮在容器创建时
+    --   就已经是 shown，Show() 是 no-op），用一个 0.5 秒节流的只读探针兜底。
+    --   探针只接受普通布尔；secret / 抛错都当「读不到」，绝不改写 rec.hit。
+    --   initializeFrame 拿到的是 private object table（rec.button），
+    --   AddAuraSlot 返回的是 inbound 公开对象（rec.slotFrame）。两个都试：
+    --     · HasAuraInstance 直接答「引擎有没有给这个槽位分配光环」；
+    --     · IsShown 是退路（本服 SetShown 走 secretwrap，可能读回 secret）。
+    local now = GetTime()
+    local probeAt = rec.probeAt
+    if type(probeAt) ~= "number" or now - probeAt >= 0.5 then
+        rec.probeAt = now
+        local function readPlain(call)
+            local ok, v = pcall(call)
+            if not ok then return nil end
+            return WR_PaladinForever_CleanseSlotPlainBool(v)
+        end
+        local plain = nil
+        local button = rec.button
+        if button ~= nil and (type(button) == "table" or type(button) == "userdata") then
+            -- 封存对象的属性访问本身也可能被拒：连取方法字段一起 pcall。
+            local has = nil
+            pcall(function() has = button.HasAuraInstance end)
+            if type(has) == "function" then
+                plain = readPlain(function() return has(button) end)
+            end
+        end
+        if plain == nil then
+            local probes = { rec.slotFrame, rec.button }
+            for i = 1, 2 do
+                local probeButton = probes[i]
+                if probeButton ~= nil
+                    and (type(probeButton) == "table" or type(probeButton) == "userdata") then
+                    plain = readPlain(function()
+                        local fn = probeButton.IsShown
+                        if type(fn) ~= "function" then return nil end
+                        return fn(probeButton)
+                    end)
+                    if plain ~= nil then break end
+                end
+            end
+        end
+        if plain ~= nil then rec.hit = plain end
+    end
+    if rec.hit == true then return true end
+    if rec.hit == false then return false end
+    return nil
+end
+_G.WR_PaladinForever_CleanseSlotPresence = WR_PaladinForever_CleanseSlotPresence
+
+function WR_PaladinForever_CleanseSlotRefresh(unit)
+    local rec = WR_PaladinForever_CleanseSlot[unit]
+    if type(rec) ~= "table" or rec.ready ~= true or rec.frame == nil then return false end
+    if type(rec.frame.UpdateAllAuras) ~= "function" then return false end
+    pcall(rec.frame.UpdateAllAuras, rec.frame)
+    return true
+end
+_G.WR_PaladinForever_CleanseSlotRefresh = WR_PaladinForever_CleanseSlotRefresh
+
+function WR_PaladinForever_CleanseSlotEnsureAll()
+    -- 无论当前模式是否亮「自己」指示块，都先铺黑底，避免 AHK 在
+    -- (1,63) 采到游戏 UI 的随机颜色而误匹配到别的技能键。
+    pcall(WR_PaladinForever_CleanseIndicatorEnsureGuard)
+    pcall(WR_PaladinForever_CleanseIndicatorLayout)
+    local units = WR_PaladinForever_CLEANSE_SLOT_UNITS
+    for i = 1, #units do
+        pcall(WR_PaladinForever_CleanseSlotEnsure, units[i])
+    end
+end
+_G.WR_PaladinForever_CleanseSlotEnsureAll = WR_PaladinForever_CleanseSlotEnsureAll
+
+function WR_PaladinForever_CleanseSlotAnyReady()
+    local slots = WR_PaladinForever_CleanseSlot
+    for _, rec in pairs(slots) do
+        if type(rec) == "table" and rec.ready == true
+            and (rec.hookOK == true or rec.indicator == true) then
+            return true
+        end
+    end
+    return false
+end
+_G.WR_PaladinForever_CleanseSlotAnyReady = WR_PaladinForever_CleanseSlotAnyReady
+
+-- 登录 / 进世界 / 脱战补建；目标 / 焦点 / 指向 / 队伍变化时强制重解析，
+-- 让「旧单位有 debuff → 新单位没有」这一瞬间也走 ClearAuraSlotFrame（state=false）。
+if type(CreateFrame) == "function" then
+    local f = CreateFrame("Frame")
+    if f ~= nil then
+        f:RegisterEvent("PLAYER_LOGIN")
+        f:RegisterEvent("PLAYER_ENTERING_WORLD")
+        f:RegisterEvent("PLAYER_REGEN_ENABLED")
+        f:RegisterEvent("GROUP_ROSTER_UPDATE")
+        f:RegisterEvent("PLAYER_TARGET_CHANGED")
+        f:RegisterEvent("PLAYER_FOCUS_CHANGED")
+        f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+        f:RegisterEvent("UI_SCALE_CHANGED")
+        f:SetScript("OnEvent", function(_, event)
+            if event == "PLAYER_TARGET_CHANGED" then
+                pcall(WR_PaladinForever_CleanseSlotEnsure, "target")
+                pcall(WR_PaladinForever_CleanseSlotRefresh, "target")
+                return
+            elseif event == "PLAYER_FOCUS_CHANGED" then
+                pcall(WR_PaladinForever_CleanseSlotEnsure, "focus")
+                pcall(WR_PaladinForever_CleanseSlotRefresh, "focus")
+                return
+            elseif event == "UPDATE_MOUSEOVER_UNIT" then
+                pcall(WR_PaladinForever_CleanseSlotEnsure, "mouseover")
+                pcall(WR_PaladinForever_CleanseSlotRefresh, "mouseover")
+                return
+            elseif event == "UI_SCALE_CHANGED" then
+                if not WR_PaladinForever_CleanseSlotUnsafe() then
+                    pcall(WR_PaladinForever_CleanseIndicatorLayout)
+                end
+                return
+            elseif event == "GROUP_ROSTER_UPDATE" then
+                pcall(WR_PaladinForever_CleanseSlotEnsureAll)
+                for i = 1, 4 do
+                    pcall(WR_PaladinForever_CleanseSlotRefresh, "party" .. i)
+                end
+                return
+            end
+            -- PLAYER_LOGIN / PLAYER_ENTERING_WORLD / PLAYER_REGEN_ENABLED
+            pcall(WR_PaladinForever_CleanseSlotEnsureAll)
+            -- 团队副本战斗中 PLAYER_REGEN_ENABLED 可能仍处于 encounter 内：
+            -- IsEncounterInProgress 未落时 3 秒后重试（最多 5 次）。
+            if event == "PLAYER_REGEN_ENABLED" and WR_PaladinForever_CleanseSlotUnsafe() then
+                local function retry(n)
+                    if n <= 0 then return end
+                    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+                        C_Timer.After(3, function()
+                            if WR_PaladinForever_CleanseSlotUnsafe() then
+                                retry(n - 1)
+                            else
+                                pcall(WR_PaladinForever_CleanseSlotEnsureAll)
+                            end
+                        end)
+                    end
+                end
+                pcall(retry, 5)
+            end
+        end)
+    end
+end
+
 -- ★ 2026-11-18：从引擎维护的光环按钮读「驱散类型」。受限内容下
 --   dispelName 是 secret，但按钮的驱散边框/类型纹理由引擎（非 taint 侧）
 --   填充 —— 与暴雪 DebuffFrame 的 DebuffBorder 同一机制，读普通字符串
@@ -6638,6 +7325,8 @@ _G.WR_PaladinForever_CleanseCandStep = WR_PaladinForever_CleanseCandStep
 -- 触发建库（惰性；用一个专用帧摊到多帧，建完即 Hide）。
 WR_PaladinForever_CleanseCandDriver = WR_PaladinForever_CleanseCandDriver or nil
 function WR_PaladinForever_CleanseCandKick()
+    -- ★ 2026-11-23：快照层存在时不再建旧 spellID 候选集（判定已改为只读快照）。
+    if type(WR_Forever_AuraSnapshotInfo) == "function" then return end
     local C = WR_PaladinForever_CLEANSE_CAND
     if C.built or C.building then return end
     -- ★ 三十四次修复：白名单-only（静态库当时不可用）时允许按 60 秒节流重建，
@@ -7259,6 +7948,11 @@ local function WR_PaladinForever_CleanseFeatureOn()
 end
 
 function WR_PaladinForever_CleansePollTick()
+    -- ★★★ 2026-11-23 四十四次修复：快照层存在时本函数整体停用。
+    --   旧版的「名字族轮询 + spellID 游标扫描」每 0.25 秒主动砸 C_UnitAuras，
+    --   正是战斗中 Taint 刷屏的主要来源；判定已全部交给事件驱动快照。
+    --   只有快照层缺失（Core 未加载 / 老文件混用）时才保留旧轮询。
+    if type(WR_Forever_AuraSnapshotInfo) == "function" then return end
     if not WR_PaladinForever_CleanseFeatureOn() then return end
     -- 只在「战斗中」或「光环受限」时才需要这条通道（脱战走既有精确通道）
     local okC, combat = pcall(UnitAffectingCombat, "player")
@@ -7301,7 +7995,8 @@ end
 _G.WR_PaladinForever_CleansePollTick = WR_PaladinForever_CleansePollTick
 
 -- 驱动帧：整个会话只建一次，OnUpdate 里全包 pcall，绝不向外抛。
-if type(CreateFrame) == "function" then
+-- ★ 2026-11-23：快照层存在时不建这个旧轮询帧（判定已全部交给事件快照）。
+if type(CreateFrame) == "function" and type(WR_Forever_AuraSnapshotInfo) ~= "function" then
     local drv = WR_PaladinForever_CleansePollDriverFrame
     if drv == nil then
         local okF, f = pcall(CreateFrame, "Frame")
@@ -7996,11 +8691,15 @@ _G.WR_PaladinForever_CleanseGroupCount = WR_PaladinForever_CleanseGroupCount
 
 _G.WR_PaladinForever_CleanseProbeEnsure = WR_PaladinForever_CleanseProbeEnsure
 
-if type(CreateFrame) == "function" then
+-- ★ 2026-11-23：快照层存在时不预建旧探测容器 / 候选集（判定已改为只读快照）。
+if type(CreateFrame) == "function" and type(WR_Forever_AuraSnapshotInfo) ~= "function" then
     local wrCleanseProbeEvents = CreateFrame("Frame")
     wrCleanseProbeEvents:RegisterEvent("PLAYER_LOGIN")
     wrCleanseProbeEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
     wrCleanseProbeEvents:SetScript("OnEvent", function()
+        -- ★★★ 2026-11-23 四十四次修复：快照层存在时不再预建探测容器 / 候选集。
+        --   清洁术判定已改为只读快照，这些容器和扫描不再参与任何判定。
+        if type(WR_Forever_AuraSnapshotInfo) == "function" then return end
         -- ★★★ 2026-11-21 三十一次修复：登录即开始建 spellID 候选集（摊到多帧）。
         pcall(WR_PaladinForever_CleanseCandKick)
         local units = { "player", "target", "focus", "mouseover", "party1", "party2", "party3", "party4" }
@@ -8651,10 +9350,16 @@ function WR_PaladinForever_SecureForEachPresence(unit, filter)
 end
 _G.WR_PaladinForever_SecureForEachPresence = WR_PaladinForever_SecureForEachPresence
 
+-- ★ 2026-11-23：快照层存在时不注册旧的 UNIT_AURA 事件判定帧。
+if type(CreateFrame) == "function" and type(WR_Forever_AuraSnapshotInfo) ~= "function" then
 local wrAuraEventFrame = CreateFrame("Frame")
 wrAuraEventFrame:RegisterEvent("UNIT_AURA")
 wrAuraEventFrame:SetScript("OnEvent", function(_, _, unit, updateInfo)
     if type(unit) ~= "string" then return end
+    -- ★★★ 2026-11-23 四十四次修复：快照层存在时，整个旧 UNIT_AURA 事件判定停用。
+    --   旧实现会读 updateInfo 的 secret 字段并跑一串探测，与 Core 的快照监听重复；
+    --   清洁术现在直接读 WR_AuraSnapshot，不需要这条通道。
+    if type(WR_Forever_AuraSnapshotInfo) == "function" then return end
     local now = GetTime()
     WR_PaladinForever_AuraEventAt[unit] = now
     WR_PaladinForever_AuraEventSeq[unit] = (WR_PaladinForever_AuraEventSeq[unit] or 0) + 1
@@ -8730,6 +9435,7 @@ wrAuraEventFrame:SetScript("OnEvent", function(_, _, unit, updateInfo)
     -- 注意：verdict=nil 且没有新增光环（全量刷新/更新事件）仍然不点亮 ——
     -- 真机 03:38 的误亮正是「任意事件都算」，这里只认「确实新增了光环」。
 end)
+end
 
 -- ★★★ 2026-11-19 十八次修复②：按「驱散类型名」直查（经典 UnitDebuff 的字符串 index）。
 --   经典 API 的 UnitDebuff(unit, index, filter) 里 index 允许传字符串：
@@ -8942,7 +9648,11 @@ function WR_PaladinForever_UnitHasAnyHarmful(unit)
     return fin(nil)
 end
 
-function WR_PaladinForever_UnitHasDispel(unit)
+-- ★★★ 2026-11-23 四十四次修复：旧判定链完整保留，改名为 Legacy。
+--   仅当「事件驱动快照层」不存在时（Core 未加载 / 老版本文件混用）才兜底调用；
+--   正常游戏里 WR_PaladinForever_UnitHasDispel 只读快照，绝不走这里。
+--   保留原函数体是为了：① 旧夹具 / 旧档兼容；② 快照层万一未初始化时的最后保险。
+function WR_PaladinForever_UnitHasDispelLegacy(unit)
     if type(unit) ~= "string" or unit == "" then return false end
     local okE, exists = pcall(UnitExists, unit)
     if not okE or not exists then return false end
@@ -9229,6 +9939,122 @@ function WR_PaladinForever_UnitHasDispel(unit)
     return false
 end
 
+-- ============================================================
+-- ★★★ 2026-11-23 四十四次修复：清洁术判定迁移到「事件驱动光环快照」
+-- ------------------------------------------------------------
+-- 背景：旧链在 Tick 里主动调用几十条 C_UnitAuras / Tooltip / 探测容器，
+--   受限战斗（战斗 / 首领战 / 挑战 / PVP）中全部被
+--   DenyTaintedAccessWhenAurasAreSecret 拦截，既刷屏又拖慢主循环。
+-- 新方案：Core/Forever_Compat.lua 在 UNIT_AURA 事件里把光环写进
+--   WR_AuraSnapshot；这里每 tick 只读内存表 —— 零敏感 API、零 pcall 探测。
+-- 判定契约：
+--   ① 引擎 AuraSlot 通道 true → true（战斗内零读回，见上方槽位段）
+--   ② 快照命中中毒/疾病/魔法 → true（并清「无可驱散」退避）
+--   ③ 引擎 AuraSlot 通道 false → false（RAID 过滤由引擎确认没有）
+--   ④ 快照 HARMFUL 读取完整且明确没有 → false（权威否定）
+--   ⑤ 两路都 nil → false（精度优先：宁可不驱，不空放；也不回退旧链刷屏）
+-- 旧链只在「快照层缺失」（Core 未加载 / 老文件混用）时兜底。
+-- 与用户口径一致：读不到就不驱，绝不猜。
+-- ============================================================
+function WR_PaladinForever_CleanseSnapshotHits(unit)
+    if type(unit) ~= "string" or unit == "" then return nil end
+    local info = _G.WR_Forever_AuraSnapshotInfo
+    if type(info) ~= "function" then return nil end
+    local ok, rec = pcall(info, unit)
+    if not ok or type(rec) ~= "table" then return nil end
+    if rec.debuffValid ~= true then return nil end
+    if rec.cleanse == true then return true end
+
+    -- dispelName 读不到时的白名单兜底：快照里已经存好的 spellId / 名字直接查表
+    local knownIDs = WR_PaladinForever_CLEANSE_KNOWN_AURA_IDS
+    local discoveredIDs = WR_PaladinForever_CLEANSE_DISCOVERED_IDS
+    local ids = rec.debuffIds
+    if type(ids) == "table" then
+        for sid in pairs(ids) do
+            if type(sid) == "number" then
+                local kind = knownIDs and knownIDs[sid] or nil
+                if kind == nil and type(discoveredIDs) == "table" then
+                    kind = discoveredIDs[sid]
+                end
+                if kind == "poison" or kind == "disease" or kind == "magic" then
+                    return true
+                end
+            end
+        end
+    end
+
+    local names = rec.debuffNames
+    if type(names) == "table" then
+        for nm in pairs(names) do
+            local kind = WR_PaladinForever_KindFromAuraName(nm)
+            if kind == nil then
+                -- 光环名可能带「（等级 N）」后缀：去后缀后再查一次手写白名单
+                local base = WR_PaladinForever_AuraNameBase(nm)
+                if type(base) == "string" and base ~= "" then
+                    kind = WR_PaladinForever_CLEANSE_KNOWN_AURA_NAMES[base]
+                end
+            end
+            if kind == "poison" or kind == "disease" or kind == "magic" then
+                return true
+            end
+        end
+    end
+    return false
+end
+_G.WR_PaladinForever_CleanseSnapshotHits = WR_PaladinForever_CleanseSnapshotHits
+
+-- 新主入口：引擎 AuraSlot + 事件快照。
+function WR_PaladinForever_UnitHasDispel(unit)
+    if type(unit) ~= "string" or unit == "" then return false end
+    local okE, exists = pcall(UnitExists, unit)
+    if not okE or not exists then return false end
+    local okD, dead = pcall(UnitIsDeadOrGhost, unit)
+    if okD and dead then return false end
+    if not WR_PaladinForever_UnitIsFriendly(unit) then return false end
+
+    local function hit()
+        WR_PaladinForever_CleanseNothingClear(unit)
+        return true
+    end
+
+    -- ① 引擎 AuraSlot 通道。只读按钮 OnShow / OnHide 写下的普通布尔表，
+    --   不碰光环字段。槽位容器在登录/进世界时预建（player / target / focus /
+    --   mouseover / party1-4），战斗中引擎自己 Show / Hide，插件侧零光环 API。
+    local slotHit = nil
+    if type(WR_PaladinForever_CleanseSlotPresence) == "function" then
+        local okSlot, v = pcall(WR_PaladinForever_CleanseSlotPresence, unit)
+        if okSlot then slotHit = v end
+    end
+    if slotHit == true then return hit() end
+
+    -- ② 快照层存在且客户端有 C_UnitAuras → 读快照（正常游戏路径）
+    if type(WR_Forever_AuraSnapshotInfo) == "function"
+        and type(C_UnitAuras) == "table"
+        and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        -- 脱战时若该单位还没有快照（例如不在队伍里的友方 NPC），补建一次；
+        -- 战斗中绝不主动读光环（避免重新踩 Taint）。
+        do
+            local okI, rec = pcall(WR_Forever_AuraSnapshotInfo, unit)
+            if not okI or type(rec) ~= "table" then
+                local okC, combat = pcall(UnitAffectingCombat, "player")
+                if okC and combat ~= true and type(WR_Forever_AuraSnapshotRefresh) == "function" then
+                    pcall(WR_Forever_AuraSnapshotRefresh, unit)
+                end
+            end
+        end
+        local okS, snapHit = pcall(WR_PaladinForever_CleanseSnapshotHits, unit)
+        if okS and snapHit == true then return hit() end
+        -- 走到这里：槽位通道没有 true，快照也没有 true。
+        -- 槽位/快照任一明确 false 都足以判无；两路都 nil 也判无（精度优先，
+        -- 且绝不回退旧链 —— 旧链在受限战斗里只会刷 Taint，不可能给出比引擎更准的答案）。
+        return false
+    end
+
+    -- ③ 快照层缺失（Core 未加载 / 老文件混用）→ 旧链兜底；槽位 false 仍是否决。
+    if slotHit == false then return false end
+    return WR_PaladinForever_UnitHasDispelLegacy(unit)
+end
+
 -- ★★★ 2026-11-17：清洁术诊断（/FH_QJS_DEBUG）。
 --   把每个探测通道在当前状态下的判定逐条打到聊天框，
 --   用于定位「清洁术不亮」卡在哪一层（面板配置 / 探测器 / 缓存 / secret）。
@@ -9263,10 +10089,56 @@ end
 _G.WR_PaladinForever_DbgFmt = WR_PaladinForever_DbgFmt
 
 function WR_PaladinForever_CleanseDebugReport()
+    -- 脱战时顺手补建槽位容器；战斗中本函数内部会自行推迟，不会触发硬错误。
+    if type(WR_PaladinForever_CleanseSlotEnsureAll) == "function" then
+        pcall(WR_PaladinForever_CleanseSlotEnsureAll)
+    end
     local function report(unit)
         local parts = {}
         local okE, exists = pcall(UnitExists, unit)
         parts[#parts + 1] = "存在=" .. tostring(okE and exists or false)
+        -- ★ 2026-11-23：快照状态（新主通道）—— 一眼看出「快照有没有建起来」
+        do
+            local info = _G.WR_Forever_AuraSnapshotInfo
+            if type(info) == "function" then
+                local okS, rec = pcall(info, unit)
+                if okS and type(rec) == "table" then
+                    parts[#parts + 1] = "快照=" .. tostring(rec.count) .. "条"
+                        .. (rec.debuffValid and "/减益可读" or "/减益不可读")
+                        .. (rec.cleanse and "/有可驱散" or "/无可驱散")
+                else
+                    parts[#parts + 1] = "快照=无记录"
+                end
+            else
+                parts[#parts + 1] = "快照=层缺失"
+            end
+        end
+        -- ★★★ 2026-11-23 四十五次修复：引擎 AuraSlot 通道状态。
+        --   slot=true/false/nil 是 UnitHasDispel 的第一优先级；
+        --   hook=fail 表示 initializeFrame 里 HookScript/SetScript 都没装上，
+        --   通道不可观测（会标记 dead，UnitHasDispel 回退快照层）。
+        do
+            local v = nil
+            if type(WR_PaladinForever_CleanseSlotPresence) == "function" then
+                local okV, got = pcall(WR_PaladinForever_CleanseSlotPresence, unit)
+                if okV then v = got end
+            end
+            local rec = WR_PaladinForever_CleanseSlot and WR_PaladinForever_CleanseSlot[unit] or nil
+            local hookState = "-"
+            local frameState = "-"
+            if type(rec) == "table" then
+                hookState = rec.hookOK and "ok" or (rec.dead and "dead" or "fail")
+                frameState = rec.slotFrame ~= nil and "有" or "无"
+            end
+            parts[#parts + 1] = "slot=" .. tostring(v)
+                .. "/hook=" .. hookState
+                .. "/帧=" .. frameState
+                .. (type(rec) == "table"
+                    and ("/显" .. tostring(rec.showCount or 0)
+                        .. "/隐" .. tostring(rec.hideCount or 0)) or "")
+                .. (type(rec) == "table" and type(rec.hitAt) == "number"
+                    and ("/龄" .. string.format("%.1f", math.max(0, GetTime() - rec.hitAt)) .. "s") or "")
+        end
         local restricted = false
         if type(WR_PaladinForever_AurasRestricted) == "function" then
             local okR, v = pcall(WR_PaladinForever_AurasRestricted)
@@ -9730,6 +10602,36 @@ function WR_PaladinForever_CleanseDebugReport()
         end)
     end
     local mode = tonumber(PigSet and PigSet.FH_QJS) or 5
+    do
+        local total, ready = 0, 0
+        for _, rec in pairs(WR_PaladinForever_CleanseSlot or {}) do
+            total = total + 1
+            if type(rec) == "table" and rec.ready == true then ready = ready + 1 end
+        end
+        print("|cff00adf0[清洁术诊断]|r 槽位容器: 就绪=" .. tostring(ready)
+            .. "/" .. tostring(total)
+            .. "  通道=" .. (WR_PaladinForever_CleanseSlotAnyReady() and "可用" or "不可用")
+            .. "  过滤器=" .. tostring(WR_PaladinForever_CLEANSE_SLOT_FILTER))
+    end
+    do
+        local cfg = WR_PaladinForever_CLEANSE_INDICATOR or {}
+        local rec = WR_PaladinForever_CleanseSlot and WR_PaladinForever_CleanseSlot["player"] or nil
+        local frame = rec and rec.frame or nil
+        local shown = "nil"
+        if frame ~= nil and type(frame.IsShown) == "function" then
+            local okS, v = pcall(frame.IsShown, frame)
+            shown = okS and tostring(v) or "ERR"
+        end
+        print("|cff00adf0[清洁术诊断]|r 指示块: 开=" .. tostring(rec ~= nil and rec.indicator == true)
+            .. "  颜色=0x" .. string.format("%06X", tonumber(cfg.color) or 0x843888)
+            .. "  过滤=" .. tostring(rec and rec.filter or WR_PaladinForever_CLEANSE_INDICATOR_FILTER)
+            .. "  容器=" .. (frame ~= nil and "有" or "无")
+            .. "  显=" .. shown
+            .. "  层=" .. tostring(rec and rec.indicatorFrameLevel or cfg.level or 1)
+            .. "  位置=(" .. tostring(cfg.x or 0) .. "," .. tostring(cfg.y or 60) .. ")"
+            .. "  AHK采样=(" .. tostring((tonumber(cfg.x) or 0) + 1)
+            .. "," .. tostring((tonumber(cfg.y) or 60) + 3) .. ")")
+    end
     print("|cff00adf0[清洁术诊断]|r 面板: 下拉FH_QJS=" .. mode
         .. "  自己=" .. tostring(PigSet and PigSet.FH_QJS_Player)
         .. "  目标=" .. tostring(PigSet and PigSet.FH_QJS_Target))
@@ -9788,6 +10690,33 @@ end
 
 SlashCmdList["FH_QJS_DEBUG"] = function()
     pcall(WR_PaladinForever_CleanseDebugReport)
+end
+
+-- /FH_QJS_IND on|off|无参切换
+--   只验证「Lua 色块 → AHK 取色 → PostMessage 发键」这一段：
+--   强制亮 = 左上 (0,60) 常驻 43 号色；不需要真的中减益。
+SLASH_FH_QJS_IND1 = "/FH_QJS_IND"
+SlashCmdList["FH_QJS_IND"] = function(msg)
+    local cfg = WR_PaladinForever_CLEANSE_INDICATOR
+    if type(cfg) ~= "table" then return end
+    local arg = tostring(msg or ""):lower():match("^%s*(%S*)") or ""
+    if arg == "on" then
+        cfg.force = true
+    elseif arg == "off" then
+        cfg.force = false
+    else
+        cfg.force = (cfg.force ~= true)
+    end
+    pcall(WR_PaladinForever_CleanseSlotEnsureAll)
+    pcall(WR_PaladinForever_CleanseIndicatorLayout)
+    local painted = false
+    if type(WR_PaladinForever_CleanseIndicatorPaint) == "function" then
+        local ok, v = pcall(WR_PaladinForever_CleanseIndicatorPaint)
+        painted = ok and v == true
+    end
+    print("|cff00adf0[清洁术指示块]|r 强制=" .. tostring(cfg.force)
+        .. "  上色=" .. tostring(painted)
+        .. "（on=紫 / off=黑 / 无参=切换）")
 end
 
 function WR_PaladinForever_HasDispel(unit)

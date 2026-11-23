@@ -49,6 +49,10 @@ HB.Defaults = {
     LR_SWL_MARK_BOSS_ONLY = false,    -- 印记只打首领
     LR_SWL_TAB = true,                -- 切换目标
     LR_SWL_DCMZ = 1,                  -- 共享冷却：1=瞄准射击 / 2=多重射击
+    LR_SWL_BM_STING_MODE = 1,         -- 兽王钉刺：1=毒蛇 / 2=毒蝎 / 3=蝰蛇 / 4=禁用
+    LR_SWL_BM_MULTI_AOE = true,       -- 射程内 2+ 已参战敌人时多重优先
+    LR_SWL_RS_RETARGET = true,        -- 自动射击切目标转火（动作位 199）
+    LR_SWL_RS_MANA_SAVE = false,      -- 练级省蓝：宠物活着且蓝 <50% 时不打奥术
 
     -- 远程技能（右键小窗，逐项勾选）
     LR_SWL_RS_ZS = true,              -- 震荡射击
@@ -60,6 +64,9 @@ HB.Defaults = {
     LR_SWL_RS_DC = true,              -- 多重射击
     LR_SWL_RS_ZLJY = true,            -- 召唤猎鹰（截图写作召唤雄鹰）
     LR_SWL_RS_JJ = true,              -- 狙击
+    LR_SWL_RS_KILL = true,            -- 杀戮射击（80 级斩杀，法术书没有自动跳过）
+    LR_SWL_RS_KS = true,              -- 杀戮命令（80 级/符文，法术书没有自动跳过）
+    LR_SWL_RS_JBSJ = true,            -- 眼镜蛇射击（80 级填充）
 
     -- 近战技能（右键小窗，逐项勾选）
     LR_SWL_ML_MGSY = true,            -- 猫鼬撕咬
@@ -71,6 +78,7 @@ HB.Defaults = {
     LR_SWL_PET_REVIVE_MODE = 1,       -- 1=无脑复活 / 2=脱战复活
     LR_SWL_PET_HEAL = true,           -- 治疗宠物（脱战）
     LR_SWL_ZLCW = 50,                 -- 治疗宠物血量阈值（%）
+    LR_SWL_PET_ATTACK = true,         -- 宠物攻击（动作位 21）
 
     -- 爆发
     LR_SWL_ZDJSSJ = true,             -- 急速射击
@@ -392,9 +400,25 @@ function HB.MarkStep()
     if not HB.On("LR_SWL_MARK_ON", true) then return false end
     if not HB.TargetExistsAttackable() then return false end
     if HB.On("LR_SWL_MARK_BOSS_ONLY", false) and not HB.IsBossTarget() then return false end
+
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.AuraPending) == "function"
+       and P.AuraPending("野兽控制", "mark", "猎人印记", 38) then
+        return true
+    end
+
     if HB.DebuffRemain("猎人印记", false) > 0 then return false end
+    if type(P) == "table" and type(P.SpellReach) == "function"
+       and not P.SpellReach("猎人印记", 1130, "target") then
+        return false
+    end
     if type(WR_SpellUsable) == "function" and WR_SpellUsable("猎人印记", true) then
-        return HB.Show("猎人印记", 38)
+        if HB.Show("猎人印记", 38) then
+            if type(P) == "table" and type(P.NoteAura) == "function" then
+                P.NoteAura("野兽控制", "mark", "猎人印记", 38)
+            end
+            return true
+        end
     end
     return false
 end
@@ -489,97 +513,167 @@ end
 -- ============================================================
 -- 6. 远程技能（按右键小窗勾选，逐项放）
 -- ------------------------------------------------------------
--- 顺序：毒蛇钉刺 → 召唤猎鹰 → 奥术射击 → 瞄准/多重（共享冷却二选一优先）
---       → 狙击 → 震荡射击
--- 说明：召唤猎鹰与奥术射击共享冷却，猎鹰优先；瞄准射击与多重射击共享冷却，
---       由面板「共享冷却」下拉决定谁优先（1=瞄准 / 2=多重）。
+-- 顺序：钉刺（毒蛇/毒蝎/蝰蛇）→ 80 级（杀戮/杀戮命令）
+--       → 瞄准/多重（共享冷却二选一）→ 奥术 → 狙击 → 震荡 → 眼镜蛇
+-- 说明：召唤猎鹰/雄鹰在专精入口调用 HawkStep，不看距离；
+--       猎鹰开启时奥术被完全停用；瞄准/多重由 LR_SWL_DCMZ + BM_MULTI_AOE 决定。
 -- ============================================================
 function HB.RemoteStep(inRange)
     if not HB.On("LR_SWL_RANGED_ON", true) then return false end
     if not inRange then return false end
-    -- 猎人 8 码内无法远程射击，交给近战段
-    if type(TargetRange) == "number" and TargetRange <= 8 then return false end
+    local P = WR_HunterPort
 
-    -- 1) 毒蛇钉刺：没有自己施加的钉刺才补；不打机械；预判秒数
-    if HB.On("LR_SWL_RS_DSDC", true)
-       and not (HB.On("LR_SWL_RS_DSDC_NO_MECH", true)
-                and HB.IsCreatureTypeExcluded(false, true, false))
-       and HB.DebuffRemain("毒蛇钉刺", true) == 0
-       and HB.TTDEnough(HB.Val("LR_SWL_RS_DSDC_LEAD", 7))
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("毒蛇钉刺", true) then
-        return HB.Show("毒蛇钉刺", 6)
+    -- 距离三态硬门：只有 ranged 才进入远程段，贴身/死区交给近战段。
+    if type(P) == "table" and type(P.RangeMode) == "function"
+       and P.RangeMode("target") ~= "ranged" then
+        return false
     end
 
-    -- 2) 召唤猎鹰（截图写作召唤雄鹰）：与奥术射击共冷却；目标活不够久就不放
-    if HB.On("LR_SWL_RS_ZLJY", true)
-       and HB.SpellKnown("召唤猎鹰")
-       and HB.TTDEnough(8)
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("召唤猎鹰", true) then
-        return HB.Show("召唤猎鹰", 92)
+    local function canShot(spell, id)
+        if type(P) == "table" and type(P.ShotInRange) == "function" then
+            return P.ShotInRange(spell, id, "target")
+        end
+        return true
     end
 
-    -- 3) 奥术射击：瞬发填充，与召唤猎鹰共冷却
+    local function usable(spell)
+        return type(WR_SpellUsable) == "function" and WR_SpellUsable(spell, true)
+    end
+
+    -- 1) 钉刺：毒蛇 / 毒蝎 / 蝰蛇，按兽王下拉选择；任意来源已存在都不补。
+    local stingName, stingSlot, stingKind = "毒蛇钉刺", 6, "sting"
+    if type(P) == "table" and type(P.SelectedSting) == "function" then
+        stingName, stingSlot, stingKind = P.SelectedSting("野兽控制")
+    end
+    local stingKey = "sting_" .. tostring(stingKind or "none")
+
+    if stingName and HB.On("LR_SWL_RS_DSDC", true)
+       and type(P) == "table" and type(P.AuraPending) == "function"
+       and P.AuraPending("野兽控制", stingKey, stingName, stingSlot) then
+        return true
+    end
+
+    local function showSting()
+        if HB.Show(stingName, stingSlot) then
+            if type(P) == "table" and type(P.NoteAura) == "function" then
+                P.NoteAura("野兽控制", stingKey, stingName, stingSlot)
+            end
+            return true
+        end
+        return false
+    end
+
+    if stingName and HB.On("LR_SWL_RS_DSDC", true) then
+        if stingKind == "scorpid" then
+            if HB.DebuffRemain("毒蝎钉刺", false) == 0
+               and HB.TTDEnough(HB.Val("LR_SWL_RS_DSDC_LEAD", 7))
+               and canShot("毒蝎钉刺", 3043) and usable("毒蝎钉刺") then
+                if showSting() then return true end
+            end
+        elseif stingKind == "viper" then
+            local hasMana = true
+            if type(P) == "table" and type(P.TargetHasMana) == "function" then
+                hasMana = P.TargetHasMana()
+            end
+            if hasMana and HB.DebuffRemain("蝰蛇钉刺", false) == 0
+               and canShot("蝰蛇钉刺", 3034) and usable("蝰蛇钉刺") then
+                if showSting() then return true end
+            end
+        else
+            if not (HB.On("LR_SWL_RS_DSDC_NO_MECH", true)
+                    and HB.IsCreatureTypeExcluded(false, true, false))
+               and HB.DebuffRemain("毒蛇钉刺", false) == 0
+               and HB.TTDEnough(HB.Val("LR_SWL_RS_DSDC_LEAD", 7))
+               and canShot("毒蛇钉刺", 1978) and usable("毒蛇钉刺") then
+                if showSting() then return true end
+            end
+        end
+    end
+
+    -- 80 级技能：无限服已实装，法术书没有该技能时 SpellKnown 直接跳过，
+    --    不会在低等级/未学习角色上多亮一个色块。
+    local targetHP = HB.UnitHP("target")
+    if HB.On("LR_SWL_RS_KILL", true)
+       and targetHP and targetHP < 0.20
+       and HB.SpellKnown("杀戮射击")
+       and canShot("杀戮射击", 53351) and usable("杀戮射击") then
+        return HB.Show("杀戮射击", 5)
+    end
+    if HB.On("LR_SWL_RS_KS", true)
+       and HB.SpellKnown("杀戮命令")
+       and canShot("杀戮命令", 34026) and usable("杀戮命令") then
+        return HB.Show("杀戮命令", 15)
+    end
+
+    -- 瞄准被打断/失败后的 3 秒重补窗口：优先重放，不等平射空档。
+    if type(P) == "table" and type(P.AimedRetryActive) == "function" and P.AimedRetryActive()
+       and HB.On("LR_SWL_RS_MZ", true)
+       and canShot("瞄准射击", 19434) and usable("瞄准射击") then
+        return HB.Show("瞄准射击", 13)
+    end
+
+    -- 2) 瞄准 / 多重：兽王模式由 LR_SWL_DCMZ + BM_MULTI_AOE 决定。
+    local bmMode = "aimed"
+    if type(P) == "table" and type(P.BMShotMode) == "function" then
+        bmMode = P.BMShotMode("野兽控制")
+    end
+
+    if bmMode == "multi" and HB.On("LR_SWL_RS_DC", true) then
+        if canShot("多重射击", 2643) and usable("多重射击") then
+            return HB.Show("多重射击", 20)
+        end
+    else
+        if HB.On("LR_SWL_RS_MZ", true)
+           and (type(P) ~= "table" or type(P.Moving) ~= "function" or not P.Moving())
+           and canShot("瞄准射击", 19434) and usable("瞄准射击") then
+            return HB.Show("瞄准射击", 13)
+        end
+    end
+
+    -- 3) 奥术射击：召唤猎鹰开启时与它共冷却，完全停用奥术。
     if HB.On("LR_SWL_RS_ASSJ", true)
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("奥术射击", true) then
+       and (type(P) ~= "table" or type(P.ArcaneAllowed) ~= "function"
+            or P.ArcaneAllowed("野兽控制"))
+       and canShot("奥术射击", 3044) and usable("奥术射击") then
         return HB.Show("奥术射击", 17)
     end
 
-    -- 4) 瞄准射击 / 多重射击：共享 6 秒冷却，按面板「共享冷却」决定优先
-    local preferAimed = HB.Val("LR_SWL_DCMZ", 1) == 1
-    local function tryAimed()
-        if HB.On("LR_SWL_RS_MZ", true)
-           and type(WR_SpellUsable) == "function"
-           and WR_SpellUsable("瞄准射击", true) then
-            return HB.Show("瞄准射击", 13)
-        end
-        return false
-    end
-    local function tryMulti(force)
-        local count = tonumber(UnitCount8) or 0
-        if HB.On("LR_SWL_RS_DC", true)
-           and (force or count >= 2)
-           and type(WR_SpellUsable) == "function"
-           and WR_SpellUsable("多重射击", true) then
-            return HB.Show("多重射击", 20)
-        end
-        return false
-    end
-    if preferAimed then
-        if tryAimed() then return true end
-        if tryMulti(false) then return true end
-    else
-        if tryMulti(true) then return true end
-        if tryAimed() then return true end
-    end
-
-    -- 5) 狙击（射击系天赋，未学自动跳过）
+    -- 4) 狙击（射击系天赋，未学自动跳过）
     if HB.On("LR_SWL_RS_JJ", true)
        and HB.SpellKnown("狙击")
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("狙击", true) then
+       and canShot("狙击") and usable("狙击") then
         return HB.Show("狙击", 93)
     end
 
-    -- 6) 震荡射击（最后补位）
+    -- 5) 震荡射击（最后补位）
     if HB.On("LR_SWL_RS_ZS", true)
-       and type(WR_SpellUsable) == "function"
-       and WR_SpellUsable("震荡射击", true) then
+       and canShot("震荡射击", 5116) and usable("震荡射击") then
         return HB.Show("震荡射击", 52)
+    end
+
+    -- 6) 眼镜蛇射击（80 级填充，最后补位）
+    if HB.On("LR_SWL_RS_JBSJ", true)
+       and HB.SpellKnown("眼镜蛇射击")
+       and canShot("眼镜蛇射击", 193455) and usable("眼镜蛇射击") then
+        return HB.Show("眼镜蛇射击", 11)
     end
 
     return false
 end
 
 -- ============================================================
--- 7. 近战技能（贴身 8 码内，按右键小窗勾选）
+-- 7. 近战技能（距离三态为 melee 时，按右键小窗勾选）
 -- ============================================================
 function HB.MeleeStep(inRange)
     if not HB.On("LR_SWL_MELEE_ON", true) then return false end
     if not inRange then return false end
-    if type(TargetRange) ~= "number" or TargetRange > 8 or TargetRange >= 900 then return false end
+
+    local P = WR_HunterPort
+    if type(P) == "table" and type(P.RangeMode) == "function" then
+        if P.RangeMode("target") ~= "melee" then return false end
+    elseif type(TargetRange) ~= "number" or TargetRange > 8 or TargetRange >= 900 then
+        return false
+    end
 
     if HB.On("LR_SWL_ML_MGSY", true)
        and type(WR_SpellUsable) == "function"
@@ -652,6 +746,11 @@ HB.PopupDefs = {
             { type = "check", var = "LR_SWL_RS_DC", label = "多重射击", default = true },
             { type = "check", var = "LR_SWL_RS_ZLJY", label = "召唤雄鹰", default = true },
             { type = "check", var = "LR_SWL_RS_JJ", label = "狙击 -射击", default = true },
+            { type = "check", var = "LR_SWL_RS_KILL", label = "杀戮射击 -斩杀", default = true },
+            { type = "check", var = "LR_SWL_RS_KS", label = "杀戮命令", default = true },
+            { type = "check", var = "LR_SWL_RS_JBSJ", label = "眼镜蛇射击 -填充", default = true },
+            { type = "check", var = "LR_SWL_BM_MULTI_AOE", label = "多目标多重", default = true },
+            { type = "check", var = "LR_SWL_RS_MANA_SAVE", label = "练级省蓝", default = false },
         },
     },
     LR_SWL_MELEE_ON = {
@@ -675,6 +774,7 @@ HB.PopupDefs = {
             { type = "radio", var = "LR_SWL_PET_REVIVE_MODE", label = "宠物死了", options = { { "无脑复活", 1 }, { "脱战复活", 2 } }, default = 1 },
             { type = "check", var = "LR_SWL_PET_HEAL", label = "治疗宠物", default = true },
             { type = "slider", var = "LR_SWL_ZLCW", label = "血量", min = 0, max = 100, step = 5, default = 50, suffix = "%" },
+            { type = "check", var = "LR_SWL_PET_ATTACK", label = "宠物攻击", default = true },
         },
     },
     LR_SWL_MARK_ON = {

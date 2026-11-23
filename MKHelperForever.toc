@@ -53,12 +53,12 @@
 #   文件仍保留在 DeathKnight\ 目录下，待暴雪后续开放可直接恢复。
 # ============================================================
 
-## Title:|cffFF69B4 MKHelperForever|cff00ff00 2026-11-22
-## Title-zhCN: |cffFF69B4 MKHelperForever|cff00ff00 2026-11-22
+## Title:|cffFF69B4 MKHelperForever|cff00ff00 2026-11-23
+## Title-zhCN: |cffFF69B4 MKHelperForever|cff00ff00 2026-11-23
 ## Notes: Rotation helper adapted for World of Warcraft: Forever (Classic+).
 ## Notes-zhCN: 面向《魔兽世界：无限》(Forever / Classic+) 的循环助手；含首发副本、种族特长与天赋技能数据层。
 ## Author: miao
-## Version: 1.0-forever.20261122
+## Version: 1.0-forever.20261123
 ## IconTexture: Interface\AddOns\MKHelperForever\MKHelperForever.tga
 ## SavedVariablesPerCharacter: PigSet
 ## SavedVariables: MyAddon_SaveData, MKHelperForeverBridgeGrid
@@ -209,6 +209,7 @@ Hunter\Hunter_BeastMastery.lua
 Hunter\Hunter_Marksmanship.lua
 Hunter\Hunter_Survival.lua
 Hunter\Hunter_Forever.lua
+Hunter\Hunter_Forever_Port.lua
 Hunter\Hunter_BeastMastery_Features.lua
 Hunter\Hunter_Marksmanship_Features.lua
 Hunter\Hunter_Survival_Features.lua
@@ -249,6 +250,7 @@ Warlock\Warlock_Destruction.lua
 Warlock\Warlock_OOC_Summon_BExt.lua
 Warlock\Warlock_Corruption_Refresh.lua
 Warlock\Warlock_Forever.lua
+Warlock\Warlock_Forever_Port.lua
 Warlock\Warlock_Demonology_Features.lua
 Warlock\Warlock_Affliction_Features.lua
 Warlock\Warlock_Destruction_Features.lua

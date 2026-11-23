@@ -67,5 +67,7 @@ function WR_PriestForeverHoly()
     if WR_Forever_IsSpellKnown and WR_Forever_IsSpellKnown("联结治疗") and WR_SpellUsable("联结治疗", true) then
         if WR_ColorFrame_ShowSkill("联结治疗", 56) then return true end
     end
+
+    -- 魔杖步已集中到 WR_PriestForeverRotation 末尾兜底（槽位 198）
     return false
 end

@@ -3,7 +3,7 @@
 -- ==========================================
 
 -- 当前版本号（用于显示和哈希校验）
-local CurrentVersion = "2026-11-22"
+local CurrentVersion = "2026-11-23"
 
 -- 销售标识（防盗版标记）
 local _GxSaleTag = "9"
@@ -15,6 +15,68 @@ local FontSize = 16
 -- 更新日志正文（按时间倒序排列）
 -- ==========================================
 local UpdateContent = [[
+【牧师】2026-11-23（暗言术：痛切目标再切回又补一发：按目标钥匙记忆 + 换目标沉降闸）
+- 用户口径：「我切目标再切回有痛的目标后，还会上一次痛，识别不到目标的痛」。
+- 真机日志：换目标=44938.54 / asked=44938.63 / 施放=44939.07 —— 切回后 0.5 秒内重上一发。
+- 根因：PLAYER_TARGET_CHANGED 把 asked / cast owner / 提示缓存全清；提示数据流在换目标后头几帧还没就绪（未知）→ 未知走本地账本 → 账本 0 → 判缺 → 点亮槽位 2。战斗中 UnitGUID / UnitName 还可能短暂 secret（防骑智慧审判同款时序盲区），只靠 GUID 归属不可靠。
+- 修复（Priest/Priest_Forever.lua）：
+  ① WR_PriestPainEpoch + WR_PriestPainKeySnap：换目标事件递增 epoch，每个 epoch 首次读到的钥匙（GUID 优先、名字兜底）锁定复用，避免「记账用名字、查询用 GUID」对不上；
+  ② WR_PriestPainPresent：提示命中 / 光环命中 / 施放成功都落一条到期记忆（GUID 钥匙 18 秒、名字钥匙 4 秒），切回同一把钥匙直接认账；
+  ③ 提示明确「不在」不能单帧推翻记忆：刚上痛 3 秒内一律按住，之后要连续两次（间隔 ≥1 秒）才认被驱散/提前结束；
+  ④ 换目标 0.35 秒沉降闸：提示未知、而记忆里确实有刚上过痛的目标时先按住一 tick；全新目标（记忆为空）依旧第一时间点亮。
+- 诊断 /mkpwand 痛行新增「键=GUID|名字|无」「记忆=<剩余秒>」两栏，下次真机一眼看出走的是哪条通道。
+- 验证：test_priest_pain_slot.py 84 项全过（新增 P51-P58）；12 个牧师夹具全绿；全量 Lua 语法 218/218。
+
+【防骑】2026-11-23（清洁术战斗中不驱散·二次修正：引擎按钮 OnShow/OnHide 通道，绕开 private mixin）
+- 用户口径：「防骑在战斗中的清洁术测试，依旧是战斗中中毒了没有使用清洁术驱散」。
+- 真机 /FH_QJS_DEBUG 实证：快照=0条/减益不可读；GetAuraDataByIndex / GetAuraSlots /
+  ForEachAura 全部抛 Auras cannot be accessed when secret while tainted by
+  'MKHelperForever'；UnitDebuff=0 / UnitAura=noAPI / 驱散过滤 Aura=noAPI。
+- 根因①：事件快照在受限战斗里整段读不到，debuffValid=false → 判无。这不是快照时序问题，
+  是本服对 tainted 光环读取的硬拒绝，快照层无法在战斗内自愈。
+- 根因②（本轮新确认）：上一版槽位通道 hook 的 InitializeAuraSlotFrame / ClearAuraSlotFrame
+  定义在 ManagedAuraContainerPrivateMixin；inbound 容器只有 ManagedAuraContainerInboundMixin，
+  这两个方法在插件侧恒 nil（与 GetAuraGroup 同一结构性缺口），hook 必然失败。
+- 修法（Paladin/Paladin_Forever.lua）：槽位容器改为观测 AddAuraSlot 返回的引擎按钮本身：
+  · initializeFrame（按钮封存前唯一写窗口）里 HookScript OnShow / OnHide；
+  · 引擎挂上「我本人能驱散」的减益 → auraFrame:Show() → rec.hit=true；
+  · 减益清空 → ClearAuraSlotFrame → auraFrame:Hide() → rec.hit=false；
+  · 回调只写普通布尔，不读 name / spellId / dispelName；
+  · 另加 0.5 秒节流兜底（若 OnShow 因 no-op 未触发）：先试 private 按钮的
+    HasAuraInstance，再试 inbound/private 两个对象的 IsShown；返回值先 type 再
+    issecretvalue，secret/抛错一律当读不到，绝不改写状态。
+- 过滤器保持 "HARMFUL|RAID"：暴雪 AuraUtil.AuraFilters 原文 RAID = helpful auras the player
+  can apply AND harmful auras the player can dispel；圣骑士只命中中毒/疾病/魔法，诅咒/流血
+  由引擎排除。不用 RAID_PLAYER_DISPELLABLE（那是「团队里有人能驱」，会误亮诅咒）。
+- 装配顺序沿用 Camelot 实证：CreateFrame → Show → AddAuraSlot → SetUnit → SetEnabled(true)
+  最后；容器 1×1、离屏、不靠 alpha 骗 IsVisible。战斗中/首领战内绝不创建或启用容器
+  （硬错误，pcall 抓不住），PLAYER_REGEN_ENABLED 后 3 秒×5 重试。
+- 判定顺序不变：slot=true → true；快照命中 → true；快照层存在但无肯定证据 → false；
+  快照层缺失才回退 Legacy。两路都读不到时宁可不驱，不回退旧链刷 Taint。
+- 诊断：/FH_QJS_DEBUG 每个单位新增 slot=true/false/nil、hook=ok|fail|dead、帧=有|无、
+  显/隐次数、龄=Xs；面板新增「槽位容器: 就绪=N/M 通道=可用|不可用 过滤器=HARMFUL|RAID」。
+- 验证：test_paladin_cleanse_slot_channel.py 32/32；防骑 92 套夹具、牧师 9 套夹具 0 失败；
+  全量 Lua 语法 216 文件 0 错。
+【防骑】2026-11-23（清洁术迁移「事件驱动光环快照」：战斗中不再被 Taint 拦截、不再刷屏）
+- 用户口径：「把骑士的清洁术也迁移到这个『事件驱动快照』方案中」「注意不要污染了其他职业专精」。
+- 背景：旧判定链每 tick 主动调用 C_UnitAuras.GetAuraDataByIndex / Tooltip 扫描 / 探测容器 /
+  名字轮询 / spellID 游标（0.25 秒一轮），受限战斗（战斗/首领战/挑战/PVP）里全部被
+  DenyTaintedAccessWhenAurasAreSecret 拦截：① 清洁术色块战斗中不亮或延迟；② 报错刷屏；
+  ③ 主循环被大量 pcall 拖慢。
+- 修法①（Core/Forever_Compat.lua）：事件驱动光环快照升级为记录表。UNIT_AURA /
+  PLAYER_ENTERING_WORLD / PLAYER_TARGET_CHANGED / PLAYER_FOCUS_CHANGED / UPDATE_MOUSEOVER_UNIT /
+  GROUP_ROSTER_UPDATE 时把 HARMFUL / HELPFUL 两组光环的 spellId / name / dispelName 写入
+  WR_AuraSnapshot[unit]；新增 WR_Forever_AuraSnapshotInfo / AuraSnapshotCleansePresent /
+  AuraSnapshotRefresh；WR_Forever_AuraSnapshotPresence 兼容数组与 map 两种 ID 表（牧师盾沿用）。
+- 修法②（Paladin/Paladin_Forever.lua）：WR_PaladinForever_UnitHasDispel 改为只读快照
+  （CleanseSnapshotHits：dispelName 判型 + 白名单 / 已发现 ID / 名字兜底），零敏感 API、零探测；
+  快照 HARMFUL 读取完整才允许判「无」，读不到一律判无（精度优先：宁可不驱，不空放 GCD）。
+  旧判定链原样保留为 WR_PaladinForever_UnitHasDispelLegacy，仅当快照层不存在时兜底。
+- 修法③：旧轮询在快照层存在时全部停用：CleansePollTick（名字族 + spellID 游标）、旧 UNIT_AURA
+  事件判定、登录预建探测容器 / spellID 候选集；脱战名字发现保留，用于给快照判型补名字。
+- 兼容：/FH_QJS_DEBUG 新增「快照=N条/减益可读/有可驱散」一行，用于真机确认快照是否建立。
+- 验证：新增 test_paladin_cleanse_snapshot.py（S1~S8 全绿）；清洁术家族全部夹具通过；
+  全量 Lua 语法 216 文件 0 错。
 【牧师】2026-11-22（真言术：盾在小队战斗中不上盾：UnitHealth 恒 secret 导致 80% 阈值永远判不到）
 - 用户口径：「牧师设置了套盾的滑块后，小队战斗中有人掉血到设置的滑块没有上盾」。
 - 真机 /script 实证：本服 UnitHealth / UnitHealthMax / UnitHealthPercent **脱战也全部是 secret**

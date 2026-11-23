@@ -38,7 +38,7 @@ function WR_PriestShadow()
     if inRange then
         -- 3.1 暗言术：痛（保持）
         if WR_GetUnitDebuffTime("target", "暗言术：痛") == 0 and WR_SpellUsable("暗言术：痛", true) then
-            if WR_ColorFrame_ShowSkill("暗言术：痛", 14) then return true end
+        if WR_ColorFrame_ShowSkill("暗言术：痛", 2) then return true end
         end
 
         -- 3.2 吸血鬼之触（保持）
