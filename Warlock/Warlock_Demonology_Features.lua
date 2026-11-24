@@ -22,8 +22,8 @@
 -- 暗影箭 686 / 恶魔皮肤 687 / 魔甲术 706 / 生命通道 755 / 生命分流 1454 /
 -- 死亡缠绕 6789 / 恐惧术 5782 / 恐惧嚎叫 5484 / 地狱烈焰 1949 /
 -- 火焰之雨 11678 / 召唤小鬼 688 / 虚空行者 697 / 魅魔 712 / 地狱猎犬 691
--- ★ 80级/外服技能（恶魔变形/邪甲术/召唤恶魔卫士/腐蚀之种/痛苦诅咒/
---   厄运诅咒/灵魂碎裂）本服 60 级不存在，本层不再引用（诅咒系已改名「灾祸」）。
+-- ★ 80 级技能：2026-11-23 无限服已实装，恶魔变形/邪甲术/召唤恶魔卫士
+--   按 SpellKnown + WR_SpellUsable 门控恢复，未学角色自动跳过。
 -- ============================================================
 
 if WR_PlayerClass ~= "WARLOCK" then return end
@@ -61,12 +61,14 @@ WD.Defaults = {
     SS_EM_AYJ = true,             -- 暗影箭填充
     -- 护甲 / 召唤 / 功能
     SS_EM_ARMOR = true,           -- 护甲总开关
-    SS_EM_ARMOR_KIND = 1,         --   1=恶魔皮肤 2=魔甲术
+    SS_EM_ARMOR_KIND = 1,         --   1=恶魔皮肤 2=魔甲术 3=邪甲术（80 级）
     SS_EM_SUMMON = true,          -- 召唤宠物总开关
     SS_EM_SUM_IMP = true,         --   小鬼
     SS_EM_SUM_VW = false,         --   虚空行者
     SS_EM_SUM_SU = false,         --   魅魔
     SS_EM_SUM_FH = false,         --   地狱猎犬
+    SS_EM_SUM_FG = false,         --   恶魔卫士（80 级）
+    SS_EM_RS_META = true,         -- 恶魔变形（80 级，CD 好了就交）
     SS_EM_TAB = true,             -- 切换目标
     SS_EM_ZDZZ = true,            -- 种族爆
     -- 拉条
@@ -96,12 +98,14 @@ function WD.InitDefaults()
         -- 旧档迁移：SS_EM_HJ（1邪甲 2魔甲 3禁用）→ 新护甲 radio
         if PigSet.SS_EM_HJ ~= nil then
             local sel = tonumber(PigSet.SS_EM_HJ)
-            if sel == 2 then
+            if sel == 1 then
+                PigSet.SS_EM_ARMOR_KIND = 3   -- 旧 1=邪甲（80 级已实装）
+            elseif sel == 2 then
                 PigSet.SS_EM_ARMOR_KIND = 2
             elseif sel == 3 then
                 PigSet.SS_EM_ARMOR = false
             else
-                PigSet.SS_EM_ARMOR_KIND = 1   -- 邪甲术本服不存在 → 回退恶魔皮肤
+                PigSet.SS_EM_ARMOR_KIND = 1
             end
         end
         -- 旧档迁移：SS_EM_AUTOSUMMON（2小鬼 3虚空 4魅魔 5地狱猎犬 6恶魔卫士）→ 多选勾
@@ -294,7 +298,10 @@ end
 function WD.ArmorStep()
     if not WD.On("SS_EM_ARMOR", true) then return false end
     local want, slot
-    if WD.Val("SS_EM_ARMOR_KIND", 1) == 2 then
+    local kind = WD.Val("SS_EM_ARMOR_KIND", 1)
+    if kind == 3 and WD.SpellKnown("邪甲术") then
+        want, slot = "邪甲术", 1
+    elseif kind == 2 then
         want, slot = "魔甲术", 9
     else
         want, slot = "恶魔皮肤", 93
@@ -328,6 +335,8 @@ function WD.SummonStep()
         sel = 4
     elseif WD.On("SS_EM_SUM_FH", false) then
         sel = 5
+    elseif WD.On("SS_EM_SUM_FG", false) and WD.SpellKnown("召唤恶魔卫士") then
+        sel = 6
     end
     if not sel then return false end
     if WR_WarlockAutoSummonPet_BExt == nil then return false end
@@ -373,6 +382,15 @@ end
 -- 10. 爆发：种族爆（种族爆发技能任一可用即点亮全家桶宏槽 8）
 -- ============================================================
 function WD.BurstStep()
+    -- 恶魔变形：80 级恶魔系核心爆发，独立于「种族爆」开关。
+    if WD.On("SS_EM_RS_META", true) and WD.SpellKnown("恶魔变形")
+       and WR_SpellUsable ~= nil then
+        local okM, usableM = pcall(WR_SpellUsable, "恶魔变形", true)
+        if okM and usableM == true then
+            if WD.Show("恶魔变形", 32) then return true end
+        end
+    end
+
     if not WD.On("SS_EM_ZDZZ", true) then return false end
     -- ★★★ 2026-11-21 三十五次修复：统一走 WR_Forever_RacialBurstStep 补 CD 维。
     if type(WR_Forever_RacialBurstStep) == "function" then
@@ -690,6 +708,7 @@ WD.PopupDefs = {
               options = {
                   { id = 1, name = "元素诅咒" }, { id = 2, name = "虚弱诅咒" }, { id = 3, name = "鲁莽诅咒" },
                   { id = 4, name = "语言诅咒" }, { id = 5, name = "疲劳诅咒" },
+                  { id = 6, name = "痛苦诅咒" }, { id = 7, name = "厄运诅咒" },
               } },
             { type = "slider", var = "SS_EM_CURSE_TTD", label = "预判", default = 0, suffix = "秒", minv = 0, maxv = 60, indent = 18 },
         },
@@ -730,6 +749,7 @@ WD.PopupDefs = {
             { type = "check", var = "SS_EM_SUM_VW", label = "虚空行者", default = false },
             { type = "check", var = "SS_EM_SUM_SU", label = "魅魔", default = false },
             { type = "check", var = "SS_EM_SUM_FH", label = "地狱猎犬", default = false },
+            { type = "check", var = "SS_EM_SUM_FG", label = "恶魔卫士（80 级）", default = false },
         },
     },
     SS_EM_ARMOR = {
@@ -741,7 +761,7 @@ WD.PopupDefs = {
         rows = {
             { type = "header", text = "- 额外条件" },
             { type = "radio", var = "SS_EM_ARMOR_KIND", default = 1, perRow = 2,
-              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" }, { id = 3, name = "邪甲术（80 级）" } } },
         },
     },
     SS_EM_PORT = {
@@ -767,6 +787,19 @@ WD.PopupDefs = {
             { type = "check", var = "SS_EM_TAP_FOLLOW", label = "分流后吸血", default = true, indent = 18 },
             { type = "check", var = "SS_EM_SOUL_LINK", label = "灵魂链接", default = true, indent = 18 },
             { type = "check", var = "SS_EM_AMPLIFY", label = "诅咒增幅", default = true, indent = 18 },
+        },
+    },
+    SS_EM_BURST = {
+        title = "爆发  功能",
+        width = 340,
+        desc = "80 级技能开关。\n\n"
+            .. "恶魔变形：学会后冷却好了就交（动作位 32），和「种族爆」互不影响。\n"
+            .. "种族爆：自动使用种族爆发技能。\n\n"
+            .. "没学会的技能勾了也不会亮。",
+        rows = {
+            { type = "header", text = "- 额外条件" },
+            { type = "check", var = "SS_EM_RS_META", label = "恶魔变形（80 级）", default = true },
+            { type = "check", var = "SS_EM_ZDZZ", label = "种族爆", default = true },
         },
     },
 }

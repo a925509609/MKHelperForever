@@ -58,6 +58,12 @@ function WF.InitDefaults()
     setb("KN_SWZY", true)        -- 死亡之愿
     setb("KN_ZDZZ", true)        -- 种族爆发
 
+    -- 80 级技能（默认开启；没学由 SpellKnown 闸门跳过）
+    setb("KN_YYTZ", true)        -- 英勇投掷
+    setb("KN_SPTZ", true)        -- 碎裂投掷
+    setb("KN_FNR_ON", true)      -- 狂怒回复
+    setn("KN_FNR", 35)           -- 狂怒回复血量阈值
+
     -- 拉条默认值
     setn("KN_SPZ", 30)           -- 顺劈斩怒气
     setn("KN_YYDJ", 20)          -- 英勇打击怒气
@@ -429,6 +435,22 @@ function WF.RacialBurstWanted()
         if type(WR_SpellUsable) == "function" and WR_SpellUsable(s, true) then return true end
     end
     return false
+end
+
+-- ============================================================
+-- 3.9 80 级技能门（学了才用 + 本地 CD 记账）
+-- ============================================================
+function WF.Ready80(spell)
+    local P = WR_WarriorPort
+    if P and type(P.Ready) == "function" then return P.Ready(spell) end
+    return true
+end
+
+function WF.Spell80Ready(spell)
+    if not WF.SpellKnown(spell) then return false end
+    if type(WR_SpellUsable) ~= "function" then return false end
+    if not WR_SpellUsable(spell, true) then return false end
+    return WF.Ready80(spell)
 end
 
 -- ============================================================

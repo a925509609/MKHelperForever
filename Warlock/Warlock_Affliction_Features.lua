@@ -22,9 +22,9 @@
 -- 恶魔皮肤 687 / 魔甲术 706 / 生命通道 755 / 生命分流 1454 /
 -- 死亡缠绕 6789 / 恐惧术 5782 / 恐惧嚎叫 5484 / 地狱烈焰 1949 /
 -- 火焰之雨 11678 / 召唤小鬼 688 / 虚空行者 697 / 魅魔 712 / 地狱猎犬 691
--- ★ 80级/外服技能（痛苦无常/鬼影缠身/腐蚀之种/痛苦诅咒/厄运诅咒/
---   灵魂碎裂/地狱火/暗影烈焰/烧尽/混乱之箭/邪甲术/召唤恶魔卫士/灵魂链接）
---   本服 60 级不存在或非痛苦循环所需，本层不再引用（DOT 诅咒系已改名「灾祸」）。
+-- ★ 80 级技能：2026-11-23 无限服已实装，痛苦无常/鬼影缠身/腐蚀之种/
+--   痛苦诅咒/厄运诅咒/邪甲术/召唤恶魔卫士 按 SpellKnown + WR_SpellUsable 门控恢复，
+--   未学角色自动跳过（诅咒系仍保留「灾祸」改名口径）。
 -- ============================================================
 
 if WR_PlayerClass ~= "WARLOCK" then return end
@@ -44,11 +44,16 @@ WA.Defaults = {
     SS_TK_DOT_XJ_TTD = 8,
     SS_TK_DOT_SMHX = true,        -- 生命虹吸（痛苦天赋）
     SS_TK_DOT_SMHX_TTD = 0,       --   预判 关闭 = 都放
+    SS_TK_DOT_TKWC = true,        -- 痛苦无常（80 级，痛苦天赋）
+    SS_TK_DOT_TKWC_TTD = 8,       --   预判：目标还能活 > 8 秒
+    SS_TK_RS_HC = true,           -- 鬼影缠身（80 级，CD 好了就打）
+    SS_TK_RS_ZZ = true,           -- 腐蚀之种（80 级，多目标 AoE）
+    SS_TK_ZZ_COUNT = 3,           --   8 码内敌人数 ≥ N 才放
     SS_TK_BANE_ON = true,         -- 灾祸类总开关
     SS_TK_BANE_KIND = 1,          --   1=痛苦灾祸 2=末日灾祸
     SS_TK_BANE_TTD = 12,          --   预判 12 秒
     SS_TK_CURSE_ON = true,        -- 诅咒类总开关（截图默认勾）
-    SS_TK_CURSE_KIND = 1,         --   1元素 2虚弱 3鲁莽 4语言 5疲劳
+    SS_TK_CURSE_KIND = 1,         --   1元素 2虚弱 3鲁莽 4语言 5疲劳 6痛苦 7厄运
     SS_TK_CURSE_TTD = 0,          --   预判 关闭 = 都放
     -- 读条引导窗（截图：引导=吸灵魂/吸生命/折磨；读条=暗影箭）
     SS_TK_CAST = true,            -- 读条引导总开关
@@ -64,12 +69,13 @@ WA.Defaults = {
     SS_TK_AYJ = true,             -- 暗影箭（读条填充）
     -- 护甲 / 召唤 / 功能
     SS_TK_ARMOR = true,           -- 护甲总开关
-    SS_TK_ARMOR_KIND = 2,         --   1=恶魔皮肤 2=魔甲术（截图默认魔甲术）
+    SS_TK_ARMOR_KIND = 2,         --   1=恶魔皮肤 2=魔甲术 3=邪甲术（80 级）
     SS_TK_SUMMON = true,          -- 召唤宠物总开关
     SS_TK_SUM_IMP = true,         --   小鬼
     SS_TK_SUM_VW = false,         --   虚空行者
     SS_TK_SUM_SU = false,         --   魅魔
     SS_TK_SUM_FH = false,         --   地狱猎犬
+    SS_TK_SUM_FG = false,         --   恶魔卫士（80 级）
     SS_TK_TAB = true,             -- 切换目标
     SS_TK_ZDZZ = true,            -- 种族爆
     -- 拉条
@@ -97,11 +103,13 @@ function WA.InitDefaults()
     if not WA.Migrated then
         WA.Migrated = true
         -- 旧档迁移：SS_TK_HJ（1邪甲 2魔甲 3禁用）→ 新护甲 radio
-        -- 邪甲术本服 60 级不存在 → 回退魔甲术（与截图默认一致）
+        -- 旧 1=邪甲（80 级已实装）/ 2=魔甲 / 3=禁用
         if PigSet.SS_TK_HJ ~= nil then
             local sel = tonumber(PigSet.SS_TK_HJ)
             if sel == 3 then
                 PigSet.SS_TK_ARMOR = false
+            elseif sel == 1 then
+                PigSet.SS_TK_ARMOR_KIND = 3
             else
                 PigSet.SS_TK_ARMOR_KIND = 2
             end
@@ -301,7 +309,10 @@ end
 function WA.ArmorStep()
     if not WA.On("SS_TK_ARMOR", true) then return false end
     local want, slot
-    if WA.Val("SS_TK_ARMOR_KIND", 2) == 1 then
+    local kind = WA.Val("SS_TK_ARMOR_KIND", 2)
+    if kind == 3 and WA.SpellKnown("邪甲术") then
+        want, slot = "邪甲术", 1
+    elseif kind == 1 then
         want, slot = "恶魔皮肤", 93
     else
         want, slot = "魔甲术", 9
@@ -335,6 +346,8 @@ function WA.SummonStep()
         sel = 4
     elseif WA.On("SS_TK_SUM_FH", false) then
         sel = 5
+    elseif WA.On("SS_TK_SUM_FG", false) and WA.SpellKnown("召唤恶魔卫士") then
+        sel = 6
     end
     if not sel then return false end
     if WR_WarlockAutoSummonPet_BExt == nil then return false end
@@ -422,7 +435,8 @@ function WA.ManaStep()
 end
 
 -- ============================================================
--- 12. DOT：腐蚀术 / 献祭 / 生命虹吸 + 灾祸(2选1) + 诅咒(5选1)
+-- 12. DOT：痛苦无常 / 腐蚀术 / 献祭 / 生命虹吸 + 鬼影缠身 + 腐蚀之种
+--     + 灾祸(2选1) + 诅咒(7选1)
 --     只补「自己的」（ByMe）；预判 = 目标还能活 > X 秒才上（0=都放）
 -- ============================================================
 -- 槽位 = WR_SkillColor["WARLOCK"] 职业槽（1-199）。
@@ -432,6 +446,8 @@ WA.CURSES = {
     [3] = { name = "鲁莽诅咒", slot = 96 },
     [4] = { name = "语言诅咒", slot = 101 },
     [5] = { name = "疲劳诅咒", slot = 109, talent = true },
+    [6] = { name = "痛苦诅咒", slot = 3 },
+    [7] = { name = "厄运诅咒", slot = 24, doom = true },
 }
 
 function WA.DotStep()
@@ -450,10 +466,23 @@ function WA.DotStep()
     end
 
     local dts = {
+        { on = "SS_TK_DOT_TKWC", ttd = "SS_TK_DOT_TKWC_TTD", dft = 8, name = "痛苦无常", slot = 2,  talent = true },
         { on = "SS_TK_DOT_FSS",  ttd = "SS_TK_DOT_FSS_TTD",  dft = 6, name = "腐蚀术",   slot = 41 },  -- 41=SHIFT-F1 本体宏（槽14 是焦点宏，勿用于当前目标）
         { on = "SS_TK_DOT_XJ",   ttd = "SS_TK_DOT_XJ_TTD",   dft = 8, name = "献祭",     slot = 36 },
         { on = "SS_TK_DOT_SMHX", ttd = "SS_TK_DOT_SMHX_TTD", dft = 0, name = "生命虹吸", slot = 81, talent = true },
     }
+    -- 鬼影缠身：80 级痛苦核心，CD 好了就打（先于 DOT 排程，吃满后续增伤）
+    if WA.On("SS_TK_RS_HC", true) and T > 8
+       and WA.SpellKnown("鬼影缠身") and WR_SpellUsable ~= nil then
+        local ok, usable = pcall(WR_SpellUsable, "鬼影缠身", true)
+        if ok and usable == true then
+            if WA.Show("鬼影缠身", 5) then
+                if usePort then P.NoteShown("鬼影缠身") end
+                return true
+            end
+        end
+    end
+
     for _, d in ipairs(dts) do
         if WA.On(d.on, true) then
             local need = WA.Val(d.ttd, d.dft)
@@ -467,6 +496,22 @@ function WA.DotStep()
                         if usePort then P.NoteShown(d.name) end
                         return true
                     end
+                end
+            end
+        end
+    end
+
+    -- 腐蚀之种：80 级 AoE，8 码内敌人达到阈值才放（槽 43 = 当前目标本体宏）
+    if WA.On("SS_TK_RS_ZZ", true) and WA.SpellKnown("腐蚀之种")
+       and WR_SpellUsable ~= nil and type(WR_GetRangeHarmUnitCount) == "function" then
+        local okN, n = pcall(WR_GetRangeHarmUnitCount, 8)
+        local need = WA.Val("SS_TK_ZZ_COUNT", 3)
+        if okN and type(n) == "number" and n >= need then
+            local ok, usable = pcall(WR_SpellUsable, "腐蚀之种", true)
+            if ok and usable == true then
+                if WA.Show("腐蚀之种", 43) then
+                    if usePort then P.NoteShown("腐蚀之种") end
+                    return true
                 end
             end
         end
@@ -500,6 +545,7 @@ function WA.DotStep()
     if WA.On("SS_TK_CURSE_ON", false) then
         local rec = WA.CURSES[WA.Val("SS_TK_CURSE_KIND", 1)] or WA.CURSES[1]
         local ttdNeed = WA.Val("SS_TK_CURSE_TTD", 0)
+        if rec.doom and ttdNeed < 60 then ttdNeed = 60 end   -- 厄运诅咒一跳 60 秒
         if (ttdNeed <= 0 or T > ttdNeed)
            and (rec.talent ~= true or WA.SpellKnown(rec.name))
            and needRefresh(rec.name)
@@ -681,6 +727,10 @@ WA.PopupDefs = {
             { type = "cslider", var = "SS_TK_DOT_FSS", pvar = "SS_TK_DOT_FSS_TTD", pdefault = 6, label = "腐蚀术", default = true, suffix = "秒", minv = 0, maxv = 30, indent = 18 },
             { type = "cslider", var = "SS_TK_DOT_XJ", pvar = "SS_TK_DOT_XJ_TTD", pdefault = 8, label = "献祭", default = true, suffix = "秒", minv = 0, maxv = 30, indent = 18 },
             { type = "cslider", var = "SS_TK_DOT_SMHX", pvar = "SS_TK_DOT_SMHX_TTD", pdefault = 0, label = "生命虹吸（痛苦天赋）", default = true, suffix = "秒", minv = 0, maxv = 30, indent = 18 },
+            { type = "cslider", var = "SS_TK_DOT_TKWC", pvar = "SS_TK_DOT_TKWC_TTD", pdefault = 8, label = "痛苦无常（痛苦天赋）", default = true, suffix = "秒", minv = 0, maxv = 30, indent = 18 },
+            { type = "check", var = "SS_TK_RS_HC", label = "鬼影缠身（痛苦天赋）", default = true, indent = 18 },
+            { type = "check", var = "SS_TK_RS_ZZ", label = "腐蚀之种（多目标）", default = true, indent = 18 },
+            { type = "slider", var = "SS_TK_ZZ_COUNT", label = "种子敌人数", default = 3, suffix = "个", minv = 2, maxv = 8, indent = 36 },
             { type = "check", var = "SS_TK_BANE_ON", label = "灾祸", default = true, indent = 18 },
             { type = "radio", var = "SS_TK_BANE_KIND", default = 1, perRow = 2, indent = 36,
               options = { { id = 1, name = "痛苦灾祸" }, { id = 2, name = "末日灾祸" } } },
@@ -690,6 +740,7 @@ WA.PopupDefs = {
               options = {
                   { id = 1, name = "元素诅咒" }, { id = 2, name = "虚弱诅咒" }, { id = 3, name = "鲁莽诅咒" },
                   { id = 4, name = "语言诅咒" }, { id = 5, name = "疲劳诅咒" },
+                  { id = 6, name = "痛苦诅咒" }, { id = 7, name = "厄运诅咒" },
               } },
             { type = "slider", var = "SS_TK_CURSE_TTD", label = "预判", default = 0, suffix = "秒", minv = 0, maxv = 60, indent = 36 },
         },
@@ -732,6 +783,7 @@ WA.PopupDefs = {
             { type = "check", var = "SS_TK_SUM_VW", label = "虚空行者", default = false, indent = 18 },
             { type = "check", var = "SS_TK_SUM_SU", label = "魅魔", default = false, indent = 18 },
             { type = "check", var = "SS_TK_SUM_FH", label = "地狱猎犬", default = false, indent = 18 },
+            { type = "check", var = "SS_TK_SUM_FG", label = "恶魔卫士（80 级）", default = false, indent = 18 },
         },
     },
     SS_TK_ARMOR = {
@@ -743,7 +795,7 @@ WA.PopupDefs = {
         rows = {
             { type = "check", var = "SS_TK_ARMOR", label = "护甲", default = true },
             { type = "radio", var = "SS_TK_ARMOR_KIND", default = 2, perRow = 2, indent = 18,
-              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" }, { id = 3, name = "邪甲术（80 级）" } } },
         },
     },
     SS_TK_PORT = {

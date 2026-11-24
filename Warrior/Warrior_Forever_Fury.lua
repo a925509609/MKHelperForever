@@ -96,6 +96,13 @@ function WR_WarriorForeverFury()
         end
     end
 
+    -- 狂怒回复（80 级）：血量低于拉条，180 秒 CD
+    local fnrHP = WF.Val("KN_FNR", 35)
+    if WF.On("KN_FNR_ON", true) and fnrHP > 0 and PlayerHP < fnrHP / 100
+       and WF.Spell80Ready("狂怒回复") then
+        if WF.Show("狂怒回复", 55) then return true end
+    end
+
     -- 狂暴之怒解恐惧 / 昏迷（默认开）
     if PigSet.KN_KBZN ~= false and WR_SpellUsable("狂暴之怒", true) then
         local fear = WR_GetUnitDebuffTime("player", "恐惧") > 0
@@ -153,8 +160,18 @@ function WR_WarriorForeverFury()
        and WR_SpellUsable("鲁莽", true) then
         if WF.Show("鲁莽", 37) then return true end
     end
+    -- 碎裂投掷（80 级）：5 分钟 CD，破盾
+    if WF.On("KN_SPTZ", true) and WF.Spell80Ready("碎裂投掷") then
+        if WF.Show("碎裂投掷", 22) then return true end
+    end
     if WF.RacialBurstWanted() then
         if WF.Show("种族爆发", 181) then return true end
+    end
+
+    -- 英勇投掷（80 级）：5~30 码远程填充 / 开怪
+    if WF.On("KN_YYTZ", true) and TargetRange and TargetRange > 5 and TargetRange <= 30
+       and WF.Spell80Ready("英勇投掷") then
+        if WF.Show("英勇投掷", 6) then return true end
     end
 
     -- ===== 12. 近战核心 =====

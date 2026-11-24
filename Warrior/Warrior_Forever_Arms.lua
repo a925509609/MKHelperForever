@@ -180,6 +180,14 @@ function WR_WarriorForeverArms()
        and WR_SpellUsable("鲁莽", true) then
         if WA.Show("鲁莽", 37) then return true end
     end
+    -- 利刃风暴（80 级）：90 秒 CD 的旋转 AOE
+    if WA.On("WQZ_LRFB", true) and WA.Spell80Ready("利刃风暴") then
+        if WA.Show("利刃风暴", 43) then return true end
+    end
+    -- 碎裂投掷（80 级）：5 分钟 CD，破盾
+    if WA.On("WQZ_SPTZ", true) and WA.Spell80Ready("碎裂投掷") then
+        if WA.Show("碎裂投掷", 22) then return true end
+    end
     if WA.RacialBurstWanted() then
         if WA.Show("种族爆发", 181) then return true end
     end
@@ -205,6 +213,12 @@ function WR_WarriorForeverArms()
         return false
     end
 
+    -- 英勇投掷（80 级）：5~30 码远程填充 / 开怪
+    if WA.On("WQZ_YYTZ", true) and TargetRange and TargetRange > 5 and TargetRange <= 30
+       and WA.Spell80Ready("英勇投掷") then
+        if WA.Show("英勇投掷", 6) then return true end
+    end
+
     -- ===== 13. 近战核心 =====
     local inRange = (TargetRange == nil) or (TargetRange <= 5) or (TargetRange >= 900)
 
@@ -212,6 +226,12 @@ function WR_WarriorForeverArms()
         -- 13.1 乘胜追击：击杀后 20 秒内可用；自己血量低于拉条才用（回 10% 最大生命）
         if WA.VictoryRushWanted() and WR_SpellUsable("乘胜追击", true) then
             if WA.Show("乘胜追击", 36) then return true end
+        end
+
+        -- 13.1b 猝死（80 级天赋）：无视血量直接斩杀
+        if WA.On("WQZ_CU_SD", true) and WA.HasSuddenDeath()
+           and WR_SpellUsable("斩杀", true) then
+            if WA.Show("斩杀", 13) then return true end
         end
 
         -- 13.2 斩杀：目标进入拉条血量且客户端可用（斩杀期一切给斩杀让路）
@@ -227,6 +247,12 @@ function WR_WarriorForeverArms()
         -- 13.4 压制：目标躲闪 / 血之气息触发
         if WR_SpellUsable("压制", true) then
             if WA.Show("压制", 41) then return true end
+        end
+
+        -- 13.4b 血之气息（80 级天赋）：猛击瞬发
+        if WA.On("WQZ_CU_BS", true) and WA.HasBloodsurge()
+           and WR_SpellUsable("猛击", true) then
+            if WA.Show("猛击", 35) then return true end
         end
 
         -- 13.5 撕裂：没有自己撕裂就补；不打元素/机械/亡灵；预判

@@ -64,10 +64,15 @@ Warrior_Menu = {
 
             { row = 3, column = 1, IconID = 132293, text = "|cffC79C6E切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "WQZ_TAB", section = "自动", defaultState = true },
             { row = 3, column = 2, IconID = 132340, text = "|cffC79C6E猛击|r", tooltipText = "猛击 15 秒冷却，转好就打。", saveVariable = "WQZ_MJ", section = "自动", defaultState = true },
+            { row = 3, column = 3, IconID = "Interface\\Icons\\Ability_Warrior_HeroicThrow", text = "|cffC79C6E英勇投掷|r", tooltipText = "目标在 5~30 码时用英勇投掷填充/开怪（80级，30秒CD）。没学会不提示。", saveVariable = "WQZ_YYTZ", section = "自动", defaultState = true },
+            { row = 3, column = 4, IconID = "Interface\\Icons\\Ability_Warrior_Execute", text = "|cffC79C6E猝死|r", tooltipText = "猝死触发时无视目标血量直接打斩杀（80级天赋）。没触发不提示。", saveVariable = "WQZ_CU_SD", section = "自动", defaultState = true },
+            { row = 3, column = 5, IconID = "Interface\\Icons\\Ability_Warrior_Bloodsurge", text = "|cffC79C6E血之气息|r", tooltipText = "血之气息触发时打瞬发猛击（80级天赋）。没触发不提示。", saveVariable = "WQZ_CU_BS", section = "自动", defaultState = true },
 
             -- 爆发（默认和截图一致：鲁莽/种族爆发都开）
             { row = 1, column = 1, IconID = 132109, text = "|cffC79C6E鲁莽|r", tooltipText = "自动使用鲁莽（爆发 CD 好了就开）", saveVariable = "WQZ_LM", section = "爆发", defaultState = true },
             { row = 1, column = 2, IconID = 135727, text = "|cffC79C6E种族爆发|r", tooltipText = "自动使用种族爆发技能", saveVariable = "WQZ_ZDZZ", section = "爆发", defaultState = true },
+            { row = 1, column = 3, IconID = "Interface\\Icons\\Ability_Warrior_Bladestorm", text = "|cffC79C6E利刃风暴|r", tooltipText = "自动使用利刃风暴（80级，90秒CD，AOE）。没学会不提示。", saveVariable = "WQZ_LRFB", section = "爆发", defaultState = true },
+            { row = 1, column = 4, IconID = "Interface\\Icons\\Ability_Warrior_ShatteringThrow", text = "|cffC79C6E碎裂投掷|r", tooltipText = "自动使用碎裂投掷（80级，5分钟CD，破盾）。没学会或目标没盾不提示。", saveVariable = "WQZ_SPTZ", section = "爆发", defaultState = true },
 
             -- 插入（一次性，放完自关）
             { row = 1, column = 1, IconID = 132336, text = "|cffC79C6E反击|r", tooltipText = "插入 反击风暴（一次性，施放后自关）", saveVariable = "WQZ_CRFJFB", section = "插入", defaultState = false },
@@ -98,6 +103,7 @@ Warrior_Menu = {
             { text = "|cffC79C6E乘胜追击|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 10, defaultVal = 70, tooltipText = "自己血量低于该百分比时才使用乘胜追击（击杀后 20 秒内可用，回 10% 最大生命）", saveVariable = "KN_CSZJ" },
             { text = "|cffC79C6E喝红药|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 10, defaultVal = 30, tooltipText = "血量低于该百分比时自动喝治疗药水（0 = 关闭）", saveVariable = "KN_HXY" },
             { text = "|cffC79C6E打断|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 5, defaultVal = 60, tooltipText = "施法进度达到该百分比时自动打断（0=关闭，默认60）", saveVariable = "KN_QJ" },
+            { text = "|cffC79C6E狂怒回复|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 5, defaultVal = 35, tooltipText = "血量低于该百分比时使用狂怒回复（80级，180秒CD；0 = 关闭）", saveVariable = "KN_FNR" },
             -- 爆发快捷按钮
             { text = "|cffC79C6E爆发全开|r", isButton = true, buttonText = "全部打开", buttonWidth = 90, labelWidth = 95, tooltipText = "一键打开 鲁莽 / 死亡之愿 / 种族爆发", onClick = "WR_WarriorFuryBurstAllOn" },
             { text = "|cffC79C6E爆发全关|r", isButton = true, buttonText = "全部关闭", buttonWidth = 90, labelWidth = 95, tooltipText = "一键关闭 鲁莽 / 死亡之愿 / 种族爆发", onClick = "WR_WarriorFuryBurstAllOff" },
@@ -121,11 +127,14 @@ Warrior_Menu = {
             { row = 2, column = 3, IconID = 132293, text = "|cffC79C6E切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "KN_TAB", section = "自动", defaultState = true },
             { row = 2, column = 4, IconID = 132342, text = "|cffC79C6E鲁莽挥击|r", tooltipText = "狂怒天赋新技能：接下来 4 次近战攻击每次额外产生 5 点怒气，持续 8 秒。\n右键：怒气低于多少才用", saveVariable = "KN_LMHJ", section = "自动", defaultState = true,
                 onRightClick = function() if WR_WarriorFuryUI then WR_WarriorFuryUI.ShowOptions("KN_LMHJ") end end },
+            { row = 3, column = 1, IconID = "Interface\\Icons\\Ability_Warrior_HeroicThrow", text = "|cffC79C6E英勇投掷|r", tooltipText = "目标在 5~30 码时用英勇投掷填充/开怪（80级，30秒CD）。没学会不提示。", saveVariable = "KN_YYTZ", section = "自动", defaultState = true },
+            { row = 3, column = 2, IconID = "Interface\\Icons\\Ability_Warrior_EnragedRegen", text = "|cffC79C6E狂怒回复|r", tooltipText = "血量低于拉条时使用狂怒回复（80级，180秒CD）。没学会不提示。", saveVariable = "KN_FNR_ON", section = "自动", defaultState = true },
 
             -- 爆发（截图口径：鲁莽/死愿/种族爆发）
             { row = 1, column = 1, IconID = 132109, text = "|cffC79C6E鲁莽|r", tooltipText = "自动使用鲁莽（狂暴姿态，爆发 CD 好了就开）", saveVariable = "KN_LM", section = "爆发", defaultState = true },
             { row = 1, column = 2, IconID = 136146, text = "|cffC79C6E死愿|r", tooltipText = "自动使用死亡之愿（+20% 物理伤害，30 秒）", saveVariable = "KN_SWZY", section = "爆发", defaultState = true },
             { row = 1, column = 3, IconID = 135727, text = "|cffC79C6E种族爆发|r", tooltipText = "自动使用种族爆发技能", saveVariable = "KN_ZDZZ", section = "爆发", defaultState = true },
+            { row = 1, column = 4, IconID = "Interface\\Icons\\Ability_Warrior_ShatteringThrow", text = "|cffC79C6E碎裂投掷|r", tooltipText = "自动使用碎裂投掷（80级，5分钟CD，破盾）。没学会或目标没盾不提示。", saveVariable = "KN_SPTZ", section = "爆发", defaultState = true },
 
             -- 插入（一次性，放完自关）
             { row = 1, column = 1, IconID = 132336, text = "|cffC79C6E反击|r", tooltipText = "插入 反击风暴（一次性，施放后自关）", saveVariable = "KN_FJFB_CR", section = "插入", defaultState = false },
@@ -204,6 +213,7 @@ Warrior_Menu = {
                 saveVariable = "FZ_HXY"
             },
             { text = "|cffC79C6E打断|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 5, defaultVal = 60, tooltipText = "施法进度达到该百分比时自动打断（0=关闭，默认60）", saveVariable = "FZ_KG_QJ" },
+            { text = "|cffC79C6E狂怒回复|r", isSlider = true, minValue = 0, maxValue = 100, valueStep = 5, defaultVal = 35, tooltipText = "血量低于该百分比时使用狂怒回复（80级，180秒CD；0 = 关闭）", saveVariable = "FZ_FNR" },
         },
         -- ===== 复选框（CB） =====
         CB = {
@@ -226,12 +236,16 @@ Warrior_Menu = {
             { row = 2, column = 4, IconID = 132366, text = "|cffC79C6E嘲讽|r", tooltipText = "目标仇恨不在自己身上时自动嘲讽（默认关，避免抢其他坦克仇恨）", saveVariable = "FZ_CT", section = "自动", defaultState = false },
             { row = 2, column = 5, IconID = 132342, text = "|cffC79C6E鲁莽挥击|r", tooltipText = "防护天赋新技能：接下来 4 次近战攻击每次额外产生 5 点怒气，持续 8 秒。\n右键：怒气低于多少才用", saveVariable = "FZ_LMHJ", section = "自动", defaultState = true,
                 onRightClick = function() if WR_WarriorProt then WR_WarriorProt.ShowOptions("FZ_LMHJ") end end },
+            { row = 3, column = 1, IconID = "Interface\\Icons\\Ability_Warrior_EnragedRegen", text = "|cffC79C6E狂怒回复|r", tooltipText = "血量低于拉条时使用狂怒回复（80级，180秒CD）。没学会不提示。", saveVariable = "FZ_FNR_ON", section = "自动", defaultState = true },
+            { row = 3, column = 2, IconID = "Interface\\Icons\\Ability_Warrior_Revenge", text = "|cffC79C6E复仇|r", tooltipText = "复仇！触发时优先打免费复仇（80级），避免触发过期。", saveVariable = "FZ_CU_REV", section = "自动", defaultState = true },
 
             -- 爆发（截图口径：全开 / 全关 / 切换 + 种族爆发）
             { text = "|cffC79C6E爆发全开|r", isButton = true, buttonText = "全部打开", buttonWidth = 90, labelWidth = 95, tooltipText = "一键打开 种族爆发", onClick = "WR_WarriorProtBurstAllOn" },
             { text = "|cffC79C6E爆发全关|r", isButton = true, buttonText = "全部关闭", buttonWidth = 90, labelWidth = 95, tooltipText = "一键关闭 种族爆发", onClick = "WR_WarriorProtBurstAllOff" },
             { text = "|cffC79C6E爆发切换|r", isButton = true, buttonText = "切换", buttonWidth = 90, labelWidth = 95, tooltipText = "种族爆发开着就全关，关着就全开", onClick = "WR_WarriorProtBurstToggle" },
             { row = 1, column = 1, IconID = 135727, text = "|cffC79C6E种族爆发|r", tooltipText = "自动使用种族爆发技能（宏 181）", saveVariable = "FZ_KG_ZDZZ", section = "爆发", defaultState = true },
+            { row = 1, column = 2, IconID = "Interface\\Icons\\Ability_Warrior_Shockwave", text = "|cffC79C6E震荡波|r", tooltipText = "自动使用震荡波（80级，30秒CD，正面 AOE 眩晕 + 仇恨）。没学会不提示。", saveVariable = "FZ_ZD_CX", section = "爆发", defaultState = true },
+            { row = 1, column = 3, IconID = "Interface\\Icons\\Ability_Warrior_Disarm", text = "|cffC79C6E缴械|r", tooltipText = "自动使用缴械（80级，60秒CD）。目标无武器/免疫施放失败后静默 15 秒。", saveVariable = "FZ_ZD_JX", section = "爆发", defaultState = true },
 
             -- 插入（一次性，放完自关）
             { row = 1, column = 1, IconID = 132336, text = "|cffC79C6E反击|r", tooltipText = "插入 反击风暴（一次性，施放后自关）", saveVariable = "FZ_FJFB_CR", section = "插入", defaultState = false },

@@ -74,7 +74,7 @@ local function CreateClassesMacro()
   WR_CreateMacro("CTRL-SHIFT-F1", "/petattack") -- 71
   WR_CreateMacro("CTRL-SHIFT-F2", "/petfollow") -- 72
   WR_CreateMacro("CTRL-SHIFT-F3", "/cast [target=cursor] 暴风雪\n/petattack [combat]") -- 73
-  WR_CreateMacro("CTRL-SHIFT-F11", "") -- 74
+  WR_CreateMacro("CTRL-SHIFT-F11", "/cast 奥术涌动") -- 74
   WR_CreateMacro("CTRL-SHIFT-F5", "/petautocaston 水箭\n/petattack [combat]") -- 75
   WR_CreateMacro("CTRL-SHIFT-F6", "/cast 寒冰箭\n/petattack [combat]") -- 76
   WR_CreateMacro("CTRL-SHIFT-F7", "") -- 77
@@ -245,6 +245,13 @@ WR_SkillColor["MAGE"] = {
     --   现在 78 号槽（原空占位 CTRL-SHIFT-F8）已绑 /cast 魔爆术。
     ["魔爆术"] = 78,
     ["奥术涌动"] = 74,
+    -- ★ 2026-11-24：80 级技能槽位（宏已绑定，见本文件上部 WR_CreateMacro 注释）。
+    ["镜像"] = 12,           -- CTRL-NUMPAD2  /cast 镜像
+    ["冰冷血脉"] = 21,       -- ALT-NUMPAD1   /cast 冰冷血脉
+    ["龙息术"] = 24,         -- ALT-NUMPAD4   /cast 龙息术
+    ["深度冻结"] = 62,       -- ALT-CTRL-F2   /cast 深度冻结
+    ["寒冰宝珠"] = 102,      -- ALT-SHIFT-F2  /cast 寒冰宝珠
+    ["召唤水元素"] = 103,    -- ALT-SHIFT-F3  /cast 召唤水元素
     ["法力宝石"] = 77,
     -- ★★ 2026-11-12：4 号槽实际绑的是 /CAST 活动炸弹，不是冰冷之血。
     --   且 Forever 冰霜树里根本没有「冰冷之血」（那是 SoD 腿符文），

@@ -58,11 +58,70 @@ local SKIP_IF_HAS_DEBUFF = {
     ["统御心灵"] = true,
 }
 
+-- ★ secret 安全读取：12.x 受限内容里 UnitName/UnitGUID/UnitBuff 返回值可能是
+--   secret string，直接做表键索引会抛 "attempt to index a table that cannot be
+--   indexed with secret keys"，直接比较也可能抛 "attempt to compare secret
+--   string"。这里统一降级为 nil，调用方按「读不到」保守处理。
+local function IsSecretValue(v)
+    if type(WR_IsSecretValue) == "function" then
+        local ok, secret = pcall(WR_IsSecretValue, v)
+        return ok and secret == true
+    end
+    if type(issecretvalue) == "function" then
+        local ok, secret = pcall(issecretvalue, v)
+        return ok and secret == true
+    end
+    return false
+end
+
+local function SafeUnitName(unit)
+    if type(WR_SafeUnitName) == "function" then
+        local ok, name = pcall(WR_SafeUnitName, unit)
+        if ok and type(name) == "string" then return name end
+        return nil
+    end
+    local ok, name = pcall(UnitName, unit)
+    if not ok or IsSecretValue(name) then return nil end
+    if type(name) ~= "string" then return nil end
+    return name
+end
+
+local function SafeUnitGUID(unit)
+    if type(WR_SafeUnitGUID) == "function" then
+        local ok, guid = pcall(WR_SafeUnitGUID, unit)
+        if ok and type(guid) == "string" then return guid end
+        return nil
+    end
+    local ok, guid = pcall(UnitGUID, unit)
+    if not ok or IsSecretValue(guid) then return nil end
+    if type(guid) ~= "string" then return nil end
+    return guid
+end
+
+local function SafeBool(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, v = pcall(fn, ...)
+    if not ok or IsSecretValue(v) then return nil end
+    if type(v) ~= "boolean" then return nil end
+    return v
+end
+
+local function SafeAuraName(v)
+    if IsSecretValue(v) then return nil end
+    if type(v) ~= "string" then return nil end
+    return v
+end
+
 -- ★ 检查目标是否带有指定buff
 local function HasBuff(unit, buffName)
     for i = 1, 40 do
-        local name = UnitBuff(unit, i)
-        if not name then break end
+        local raw = UnitBuff(unit, i)
+        if IsSecretValue(raw) then
+            -- 名字读不到时不能拿它做比较；按「未知」处理，不据此跳过目标。
+            return false
+        end
+        if raw == nil then break end
+        local name = SafeAuraName(raw)
         if name == buffName then return true end
     end
     return false
@@ -71,8 +130,12 @@ end
 -- ★ 检查目标是否带有指定debuff
 local function HasDebuff(unit, debuffName)
     for i = 1, 40 do
-        local name = UnitDebuff(unit, i)
-        if not name then break end
+        local raw = UnitDebuff(unit, i)
+        if IsSecretValue(raw) then
+            return false
+        end
+        if raw == nil then break end
+        local name = SafeAuraName(raw)
         if name == debuffName then return true end
     end
     return false
@@ -80,10 +143,10 @@ end
 
 -- ★ 判断是否应跳过该目标（昂贵：含最多 40×N 次光环扫描）
 local function ShouldSkipTarget(unit)
-    local targetName = UnitName(unit) or ""
+    local targetName = SafeUnitName(unit)
 
-    -- 黑名单
-    if EXCLUDED_MOBS[targetName] then
+    -- 黑名单（名字是 secret 时跳过此层，继续用血量等可读条件判断）
+    if targetName ~= nil and EXCLUDED_MOBS[targetName] then
         return true
     end
 
@@ -101,7 +164,7 @@ local function ShouldSkipTarget(unit)
         end
     end
 
-    -- 瓦格里暗影戒卫者：血量低于50%时跳过
+    -- 瓦格里暗影戒卫者：血量低于50%时跳过（名字 secret 时不做这条）
     if targetName == "瓦格里暗影戒卫者" then
         local currentHP = WR_SafeNumber(UnitHealth(unit), WR_SafeNumber(UnitHealthMax(unit), 1))
         local maxHP = WR_SafeNumber(UnitHealthMax(unit), 1)
@@ -130,23 +193,31 @@ end
 -- ★ 更新所有团队目标的有效性
 local function UpdateRaidTargets()
     local now = GetTime()
-    local n = IsInRaid() and GetNumGroupMembers() or 0
-    if n > 25 then n = 25 end
+    local inRaid = SafeBool(IsInRaid)
+    local n = 0
+    if inRaid == true then
+        n = WR_SafeNumber(GetNumGroupMembers(), 0)
+        if type(n) ~= "number" then n = 0 end
+        if n > 25 then n = 25 end
+    end
     for i = 1, n do
         local targetUnit = "raid" .. i .. "target"
         local st = memberState[i]
-        if UnitExists(targetUnit) then
-            -- 便宜字段：每 tick 都算，开销可忽略（约 3 次 Unit 调用/成员）
-            local baseValid = UnitCanAttack("player", targetUnit)
-                            and UnitIsEnemy("player", targetUnit)
-                            and UnitAffectingCombat(targetUnit)
+        if SafeBool(UnitExists, targetUnit) == true then
+            -- 便宜字段：每 tick 都算，开销可忽略（约 3 次 Unit 调用/成员）。
+            -- secret 布尔一律当「未知」→ 不标记有效，避免误选目标。
+            local canAttack = SafeBool(UnitCanAttack, "player", targetUnit)
+            local isEnemy = SafeBool(UnitIsEnemy, "player", targetUnit)
+            local inCombat = SafeBool(UnitAffectingCombat, targetUnit)
+            local baseValid = canAttack == true and isEnemy == true and inCombat == true
             if not baseValid then
                 _G["raidmubiao" .. i] = false
-                st.guid = UnitGUID(targetUnit)   -- 记录以便检测目标变化
+                st.guid = SafeUnitGUID(targetUnit)   -- 记录以便检测目标变化
             else
                 -- 基础有效，需做昂贵的黑名单/光环检查（仅在目标变化或达到重扫间隔时）
-                local guid = UnitGUID(targetUnit)
-                if guid ~= st.guid or (now - st.lastScan >= AURA_RESCAN_INTERVAL) then
+                local guid = SafeUnitGUID(targetUnit)
+                local guidChanged = guid ~= nil and st.guid ~= nil and guid ~= st.guid
+                if guidChanged or (now - st.lastScan >= AURA_RESCAN_INTERVAL) then
                     st.skip = ShouldSkipTarget(targetUnit)
                     st.guid = guid
                     st.lastScan = now

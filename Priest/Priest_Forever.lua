@@ -723,7 +723,7 @@ local function WR_PriestBarFillPct(bar)
         if okP and type(pct) == "number" and pct >= 0 and pct <= 1.02 then return pct end
     end
     -- ② 填充纹理宽度 / 条宽度（secret 数值照样能渲染，几何可读）
-    local okT, pct = pcall(function()
+    local okT, wpct = pcall(function()
         if type(bar.GetStatusBarTexture) ~= "function" or type(bar.GetWidth) ~= "function" then return nil end
         local tex = bar:GetStatusBarTexture()
         if not tex or type(tex.GetWidth) ~= "function" then return nil end
@@ -734,42 +734,206 @@ local function WR_PriestBarFillPct(bar)
         if p < 0 or p > 1.02 then return nil end
         return p
     end)
-    if okT and type(pct) == "number" then return pct end
+    if not okT then wpct = nil end
+    if type(wpct) ~= "number" then wpct = nil end
+    -- ③ 纹理 UV 裁剪：有的客户端 StatusBar 用 TexCoord 裁切而不是改宽度，
+    --    这时 GetWidth 恒等于整条宽度。UV 也是普通浮点，可读。
+    local okU, upct = pcall(function()
+        if type(bar.GetStatusBarTexture) ~= "function" then return nil end
+        local tex = bar:GetStatusBarTexture()
+        if not tex or type(tex.GetTexCoord) ~= "function" then return nil end
+        local l, r = tex:GetTexCoord()
+        if type(l) ~= "number" or type(r) ~= "number" then return nil end
+        local p = r - l
+        if p < 0 or p > 1.02 then return nil end
+        return p
+    end)
+    if not okU then upct = nil end
+    if type(upct) ~= "number" then upct = nil end
+    -- 宽度恒为满格而 UV 是分数 → 说明这条客户端走 UV 裁剪，以 UV 为准。
+    if upct and (not wpct or (wpct > 0.999 and upct < 0.999)) then return upct end
+    if wpct then return wpct end
     return nil
 end
 
--- 目标血量百分比：姓名板优先，其次暴雪目标框体。
+-- 从 FontString 文本里抠百分比（"42%" / "42 %"）。
+-- EUI 的百分比文字是引擎侧 SetFormattedText 出来的：字符串本身通常不再是
+-- secret，比几何更抗版本变化。拿不到/不是百分比一律 nil。
+local function WR_PriestTextPct(fs)
+    if not fs then return nil end
+    local ok, txt = pcall(function() return fs:GetText() end)
+    if not ok or type(txt) ~= "string" then return nil end
+    if type(WR_IsSecretValue) == "function" then
+        local okS, secret = pcall(WR_IsSecretValue, txt)
+        if okS and secret then return nil end
+    end
+    local okP, num = pcall(function()
+        local s = string.match(txt, "(%d+%.?%d*)%s*%%")
+        if not s then return nil end
+        return tonumber(s)
+    end)
+    if okP and type(num) == "number" and num >= 0 and num <= 100 then
+        return num / 100
+    end
+    return nil
+end
+
+-- 在 EUI 姓名板 ns 里定位当前单位的板子。
+--   ① _cachedTargetPlate：EUI 自己在 PLAYER_TARGET_CHANGED 里维护；
+--   ② ns.plates 是按单位 token（nameplate1…）存的，不能拿 "target" 直接索引，
+--      必须逐个比 plate.unit（UnitIsUnit 是唯一不受 secret 影响的比较）。
+-- 真机 2026-11-23：只有 ① 导致「血条=无」，板子其实一直在。
+local function WR_PriestPlateByUnit(ens, unit)
+    if type(ens) ~= "table" then return nil end
+    local cached = ens._cachedTargetPlate
+    if type(cached) == "table" and cached.health then
+        if unit ~= "target" then
+            local u = cached.unit
+            if type(u) == "string" and u == unit then return cached end
+        else
+            return cached
+        end
+    end
+    local plates = ens.plates
+    local function scan(tbl)
+        if type(tbl) ~= "table" then return nil end
+        local direct = tbl[unit]
+        if type(direct) == "table" and direct.health then return direct end
+        for _, pl in pairs(tbl) do
+            if type(pl) == "table" and pl.health then
+                local u = pl.unit
+                if u == unit then return pl end
+                if type(u) == "string" and type(UnitIsUnit) == "function" then
+                    local ok, same = pcall(UnitIsUnit, u, unit)
+                    if ok and same == true then return pl end
+                end
+            end
+        end
+        return nil
+    end
+    -- 主姓名板池；再退「友方 / NPC 覆盖层」板池（同一 ns，另一张表）
+    return scan(plates) or scan(ens.friendlyPlates)
+end
+
+-- 目标框体候选：暴雪 TargetFrame、ElvUI、PitBull、oUF、ShadowedUF。
+-- 同机若装了多套，取第一个能读出百分比的。
+local function WR_PriestUnitFrameCandidates(unit)
+    local list = {}
+    if unit ~= "target" then return list end
+    local names = {
+        "TargetFrame", "ElvUF_Target", "PitBull4_Frames_Target",
+        "oUF_Target", "ShadowedUF_Target", "EUI_TargetFrame",
+    }
+    for i = 1, #names do
+        local f = nil
+        pcall(function() f = _G and _G[names[i]] end)
+        if f then list[#list + 1] = { name = names[i], frame = f } end
+    end
+    return list
+end
+
+-- EllesmereUI 单位框体的目标框：全局名 EllesmereUIUnitFrames_Target，
+-- 血量条是它的 .Health 字段（EUI_UnitFrames_Builders.lua:835）。
+-- 用户把敌方姓名板关掉 / 目标没有可见姓名板时，这是唯一还在画的真实血条。
+-- 版本差异兜底：扫 EllesmereUIUnitFrames_Hider 的子帧，按 _euiUnit 认。
+WR_PriestEUIUnitFrameCache = nil
+local function WR_PriestEUIUnitFrame()
+    local f = WR_PriestEUIUnitFrameCache
+    if f ~= nil and f.Health ~= nil then
+        local ok, shown = pcall(function() return f:IsShown() end)
+        if ok and shown then return f end
+        if not ok then return f end
+        WR_PriestEUIUnitFrameCache = nil
+    end
+    local g = nil
+    pcall(function() g = _G and _G.EllesmereUIUnitFrames_Target end)
+    if g ~= nil and g.Health ~= nil then
+        WR_PriestEUIUnitFrameCache = g
+        return g
+    end
+    local hider = nil
+    pcall(function() hider = _G and _G.EllesmereUIUnitFrames_Hider end)
+    if hider ~= nil and type(hider.GetChildren) == "function" then
+        local ok, kids = pcall(function() return { hider:GetChildren() } end)
+        if ok and type(kids) == "table" then
+            for i = 1, #kids do
+                local c = kids[i]
+                if c ~= nil and c._euiUnit == "target" and c.Health ~= nil then
+                    WR_PriestEUIUnitFrameCache = c
+                    return c
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- 目标血量百分比：EUI 姓名板优先，其次暴雪姓名板，再次目标框体。
+-- 全部读不到返回 nil（= 未知，TTD 门放行；绝不猜 0/1）。
 function WR_PriestPainBarPct(unit)
-    -- ① EllesmereUI 自定义姓名板（用户实际使用）：模块 ns 暴露在全局
-    --    EllesmereNameplates_NS，当前目标的板子缓存于 _cachedTargetPlate。
-    --    它的 plate.health 就是 StatusBar；暴雪 C_NamePlate 的 UnitFrame
-    --    在 EUI 下可能被 park，读不到实时宽度。
+    unit = unit or "target"
+    WR_PriestPainBarSrc = nil
+    -- ① EllesmereUI 自定义姓名板（用户实际使用）
     local ens = nil
     pcall(function() ens = _G and _G.EllesmereNameplates_NS end)
-    if type(ens) == "table" then
-        local plate = nil
-        if unit == "target" then plate = ens._cachedTargetPlate end
-        if not plate and type(ens.plates) == "table" then plate = ens.plates[unit] end
-        local pct = WR_PriestBarFillPct(plate and plate.health)
-        if pct then return pct end
+    local plate = WR_PriestPlateByUnit(ens, unit)
+    if plate then
+        local pct = WR_PriestBarFillPct(plate.health)
+        if pct then WR_PriestPainBarSrc = "板几何"; return pct end
+        -- 血条几何读不到时退文字（EUI 可配成百分比文字）
+        pct = WR_PriestTextPct(plate.hpText) or WR_PriestTextPct(plate.hpNumber)
+        if pct then WR_PriestPainBarSrc = "板文字"; return pct end
     end
     -- ② 暴雪 C_NamePlate（EUI 未接管或使用暴雪姓名板时）
     if type(C_NamePlate) == "table" and type(C_NamePlate.GetNamePlateForUnit) == "function" then
-        local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
-        if ok and plate then
-            local uf = plate.UnitFrame
+        local ok, bp = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+        if ok and bp then
+            local uf = bp.UnitFrame
             local bar = uf and (uf.health or uf.HealthBar or uf.healthBar)
             local pct = WR_PriestBarFillPct(bar)
-            if pct then return pct end
+            if pct then WR_PriestPainBarSrc = "暴雪板"; return pct end
         end
     end
-    -- ③ 暴雪目标框体
-    if unit == "target" then
-        local tf = nil
-        pcall(function() tf = _G and _G.TargetFrame end)
-        if tf then
-            local pct = WR_PriestBarFillPct(tf.healthBar or tf.HealthBar)
-            if pct then return pct end
+    -- ③ EUI 单位框体的目标框（姓名板没开时唯一还在更新的真实血条）
+    local euf = WR_PriestEUIUnitFrame()
+    if euf ~= nil then
+        local pct = WR_PriestBarFillPct(euf.Health or euf.health)
+        if pct then WR_PriestPainBarSrc = "EUI框体"; return pct end
+    end
+    -- ④ 目标框体（暴雪 / ElvUI / PitBull / oUF / ShadowedUF）
+    local list = WR_PriestUnitFrameCandidates(unit)
+    for i = 1, #list do
+        local f = list[i].frame
+        local pct = WR_PriestBarFillPct(f.healthBar or f.HealthBar or f.health or f.Health)
+        if pct then WR_PriestPainBarSrc = list[i].name; return pct end
+    end
+    -- ⑤ GUID 直查（12.x 的 UnitPercentHealthFromGUID）：不给框体也能问客户端。
+    --    多数情况会回 secret（被 issecretvalue 挡掉）；能读到就是干净百分比。
+    --    0..100 与 0..1 两种口径都兼容：>1 按百分比，<=1 按小数 —— 取错方向
+    --    只会让 1% 读成满血（少拦一次），不会把满血读成濒死（多拦）。
+    if type(UnitPercentHealthFromGUID) == "function" then
+        local g = WR_PriestUnitGUID(unit)
+        if g ~= nil then
+            local ok, v = pcall(UnitPercentHealthFromGUID, g)
+            if ok and type(v) == "number" then
+                local secret = false
+                if type(WR_IsSecretValue) == "function" then
+                    local okS, s = pcall(WR_IsSecretValue, v)
+                    secret = okS and s == true
+                end
+                if not secret then
+                    local okP, pct = pcall(function()
+                        local p = (v > 1) and (v / 100) or v
+                        if p < 0 then p = 0 end
+                        if p > 1 then p = 1 end
+                        return p
+                    end)
+                    if okP and type(pct) == "number" then
+                        WR_PriestPainBarSrc = "GUID直查"
+                        return pct
+                    end
+                end
+            end
         end
     end
     return nil
@@ -1547,7 +1711,9 @@ SlashCmdList["MKPWAND"] = function()
     local barText = "无"
     if type(WR_PriestPainBarPct) == "function" then
         local okB, pct = pcall(WR_PriestPainBarPct, "target")
-        if okB and type(pct) == "number" then barText = Num(pct * 100) .. "%" end
+        if okB and type(pct) == "number" then
+            barText = Num(pct * 100) .. "%(" .. tostring(WR_PriestPainBarSrc or "?") .. ")"
+        end
     end
     local sampleText = "无"
     if type(WR_PriestPainTTDSample) == "table" and WR_PriestPainTTDSample.unit ~= nil
@@ -1589,5 +1755,186 @@ SlashCmdList["MKPWAND"] = function()
         .. " 提示=" .. tipText
         .. " 键=" .. keyText
         .. " 记忆=" .. memText)
-    print("  血条=" .. barText .. " 样本=" .. sampleText)
+    -- 血量通道自述：下次真机粘贴这一行就能定位「血条=无」卡在哪。
+    --   板=N    EUI 姓名板池里当前有几块板
+    --   缓存=    EUI 自己缓存的目标板是否存在
+    --   框体=    EUI 单位框体目标框（.Health）是否存在
+    local plateInfo = "板=?"
+    local ens2 = nil
+    pcall(function() ens2 = _G and _G.EllesmereNameplates_NS end)
+    if type(ens2) == "table" then
+        local n = 0
+        if type(ens2.plates) == "table" then for _ in pairs(ens2.plates) do n = n + 1 end end
+        plateInfo = "板=" .. tostring(n) .. " 缓存=" .. tostring(ens2._cachedTargetPlate ~= nil)
+    end
+    local eufInfo = "框体=?"
+    if type(WR_PriestEUIUnitFrame) == "function" then
+        eufInfo = "框体=" .. tostring(WR_PriestEUIUnitFrame() ~= nil)
+    end
+    print("  血条=" .. barText .. " 样本=" .. sampleText .. " " .. plateInfo .. " " .. eufInfo)
+end
+
+-- ============================================================
+-- /mkpttd 真机探针：目标血量百分比到底卡在哪一条通道
+-- ------------------------------------------------------------
+-- 2026-11-23 真机 `/mkpwand` 显示「血条=无 样本=无」→ TTD 恒未知 →
+-- 「活不过一个 DOT 就不上痛」的门形同虚设（残血照样上痛）。
+-- 本命令把每个候选逐条打出来，一条命令定位：
+--   EUI 姓名板 ns / 板子数量 / 当前板 / plate.health / 几何 / 文字
+--   暴雪姓名板 UnitFrame.health / 目标框体候选 / UnitHealth 系列是否 secret
+-- ============================================================
+SLASH_MKPTTD1 = "/mkpttd"
+SlashCmdList["MKPTTD"] = function()
+    local now = GetTime()
+    local function Secret(v)
+        if type(WR_IsSecretValue) == "function" then
+            local ok, s = pcall(WR_IsSecretValue, v)
+            if ok and s == true then return true end
+        end
+        return false
+    end
+    local function Classify(v)
+        if v == nil then return "nil" end
+        if Secret(v) then return "secret" end
+        if type(v) == "number" then
+            local ok, s = pcall(string.format, "%.3f", v)
+            return ok and s or "?"
+        end
+        if type(v) == "boolean" then return tostring(v) end
+        if type(v) == "string" then return "str" end
+        return type(v)
+    end
+    local function Try(f)
+        local ok, v = pcall(f)
+        if not ok then return "err" end
+        return Classify(v)
+    end
+    local function Show(v)
+        local ok, s = pcall(tostring, v)
+        return ok and s or "<secret>"
+    end
+
+    print("|cff00ff00[MK TTD]|r 目标=" .. Try(function() return UnitExists("target") end)
+        .. " 战斗=" .. Try(function() return UnitAffectingCombat("player") end))
+
+    -- A 原生血量四件套：只看返回的是普通数字还是 secret
+    print("  A 原生: Health=" .. Try(function() return UnitHealth("target") end)
+        .. " Max=" .. Try(function() return UnitHealthMax("target") end)
+        .. " Missing=" .. Try(function() return UnitHealthMissing("target") end)
+        .. " Pct=" .. Try(function() return UnitHealthPercent("target", true) end))
+
+    -- B 曲线版百分比（EUI 同款调用口径）：值本身仍是 secret，确认口径即可
+    local curveText = "无CurveConstants"
+    if type(CurveConstants) == "table" and CurveConstants.ScaleTo100 ~= nil then
+        curveText = Try(function() return UnitHealthPercent("target", true, CurveConstants.ScaleTo100) end)
+    end
+    print("  B 曲线Pct=" .. curveText)
+
+    -- C GUID 直查：唯一的「不给框体也能查百分比」API
+    local guid = nil
+    pcall(function() guid = UnitGUID("target") end)
+    local guidText = "无GUID"
+    if guid ~= nil then
+        if Secret(guid) then
+            guidText = "GUID=secret → " .. Try(function() return UnitPercentHealthFromGUID(guid) end)
+        else
+            guidText = "GUID=可读 → " .. Try(function() return UnitPercentHealthFromGUID(guid) end)
+        end
+    end
+    print("  C GUID直查=" .. guidText)
+
+    -- D securecall：安全执行上下文里能不能拿到普通血量
+    local secText = "无API"
+    if type(securecall) == "function" and type(UnitHealth) == "function" then
+        secText = Try(function() return securecall(UnitHealth, "target") end)
+    end
+    print("  D securecall(UnitHealth)=" .. secText)
+
+    -- E 客户端机密策略（C_Secrets，12.x 新增）
+    local pol = "无C_Secrets"
+    if type(C_Secrets) == "table" then
+        pol = "HealthMax=" .. Try(function() return C_Secrets.ShouldUnitHealthMaxBeSecret("target") end)
+            .. " 身份=" .. Try(function() return C_Secrets.ShouldUnitIdentityBeSecret("target") end)
+            .. " 可比=" .. Try(function() return C_Secrets.CanCompareUnitTokens("target", "target") end)
+    end
+    print("  E 机密策略: " .. pol)
+
+    -- F 姓名板池
+    local ens = nil
+    pcall(function() ens = _G and _G.EllesmereNameplates_NS end)
+    local plateCount, plateUnit, plateBar = 0, "nil", nil
+    if type(ens) == "table" then
+        if type(ens.plates) == "table" then
+            for _ in pairs(ens.plates) do plateCount = plateCount + 1 end
+        end
+        local p = WR_PriestPlateByUnit(ens, "target")
+        if p then
+            plateUnit = Show(p.unit)
+            plateBar = p.health
+        end
+    end
+    print("  F 板: ns=" .. Try(function() return type(ens) == "table" end)
+        .. " 板数=" .. tostring(plateCount)
+        .. " 单位=" .. plateUnit)
+
+    -- G 条内读数：Value / MinMax / 宽 / 填充宽 / UV —— 逐项标 secret 或数字
+    local function BarDetail(bar)
+        if bar == nil then return "无" end
+        local mm = "err"
+        local okMM, mn, mx = pcall(function() return bar:GetMinMaxValues() end)
+        if okMM then mm = Classify(mn) .. "/" .. Classify(mx) end
+        local tw, uv = "err", "err"
+        local okT, tex = pcall(function() return bar:GetStatusBarTexture() end)
+        if okT and tex ~= nil then
+            local okW, w = pcall(function() return tex:GetWidth() end)
+            if okW then tw = Classify(w) end
+            local okC, l, r = pcall(function() return tex:GetTexCoord() end)
+            if okC then uv = Classify(l) .. "," .. Classify(r) end
+        end
+        return "Value=" .. Try(function() return bar:GetValue() end)
+            .. " MinMax=" .. mm
+            .. " 宽=" .. Try(function() return bar:GetWidth() end)
+            .. " 填充宽=" .. tw
+            .. " UV=" .. uv
+    end
+    print("  G 板条: " .. BarDetail(plateBar))
+
+    -- H EUI 单位框体目标框
+    local euf = nil
+    if type(WR_PriestEUIUnitFrame) == "function" then euf = WR_PriestEUIUnitFrame() end
+    print("  H EUI框体=" .. Try(function() return euf ~= nil end)
+        .. " 条=" .. BarDetail(euf and (euf.Health or euf.health) or nil))
+
+    -- I 百分比文字
+    local txt = "无"
+    if plateBar ~= nil and type(ens) == "table" then
+        local p = WR_PriestPlateByUnit(ens, "target")
+        if p then
+            txt = Try(function() return p.hpText:GetText() end)
+                .. "/" .. Try(function() return p.hpNumber:GetText() end)
+        end
+    end
+    print("  I 文字: " .. txt)
+
+    -- J 汇总
+    local ttd, est = nil, nil
+    if type(WR_GetUnitDeathTime) == "function" then
+        local ok, v = pcall(WR_GetUnitDeathTime, "target")
+        if ok then ttd = v end
+    end
+    if type(WR_PriestPainEstimateTTD) == "function" then
+        local ok, v = pcall(WR_PriestPainEstimateTTD, "target")
+        if ok then est = v end
+    end
+    local sample = "无"
+    if type(WR_PriestPainTTDSample) == "table" and WR_PriestPainTTDSample.unit ~= nil then
+        local s = WR_PriestPainTTDSample
+        sample = Show(s.metric) .. "@" .. Classify(s.hp) .. "/"
+            .. (type(s.at) == "number" and string.format("%.2f", now - s.at) or "?")
+    end
+    print("  J TTD=" .. Classify(ttd) .. " 估算=" .. Classify(est)
+        .. " 门=" .. Try(function()
+            return type(WR_PriestPainTTDTooShort) == "function" and WR_PriestPainTTDTooShort("target") or nil
+        end)
+        .. " 样本=" .. sample)
 end

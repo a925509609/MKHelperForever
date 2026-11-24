@@ -47,6 +47,13 @@ function WP.InitDefaults()
     setb("FZ_LMHJ", true)        -- 鲁莽挥击
     setb("FZ_KG_ZDZZ", true)     -- 种族爆发
 
+    -- 80 级技能（默认开启；没学由 SpellKnown 闸门跳过）
+    setb("FZ_ZD_CX", true)       -- 震荡波
+    setb("FZ_ZD_JX", true)       -- 缴械
+    setb("FZ_FNR_ON", true)      -- 狂怒回复
+    setn("FZ_FNR", 35)           -- 狂怒回复血量阈值
+    setb("FZ_CU_REV", true)      -- 复仇！触发优先
+
     -- 插入（一次性，默认关）
     setb("FZ_FJFB_CR", false)
     setb("FZ_ZCMJ_CR", false)
@@ -414,6 +421,27 @@ function WP.RacialBurstWanted()
         if type(WR_SpellUsable) == "function" and WR_SpellUsable(s, true) then return true end
     end
     return false
+end
+
+-- ============================================================
+-- 3.9 80 级技能门（学了才用 + 本地 CD 记账）
+-- ============================================================
+function WP.Ready80(spell)
+    local P = WR_WarriorPort
+    if P and type(P.Ready) == "function" then return P.Ready(spell) end
+    return true
+end
+
+function WP.Spell80Ready(spell)
+    if not WP.SpellKnown(spell) then return false end
+    if type(WR_SpellUsable) ~= "function" then return false end
+    if not WR_SpellUsable(spell, true) then return false end
+    return WP.Ready80(spell)
+end
+
+function WP.HasRevengeProc()
+    local P = WR_WarriorPort
+    return P ~= nil and type(P.HasRevengeProc) == "function" and P.HasRevengeProc() == true
 end
 
 -- ============================================================

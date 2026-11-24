@@ -23,8 +23,8 @@
 -- 恶魔皮肤 687 / 魔甲术 706 / 生命通道 755 / 生命分流 1454 /
 -- 死亡缠绕 6789 / 恐惧术 5782 / 恐惧嚎叫 5484 / 地狱烈焰 1949 /
 -- 火焰之雨 11678 / 召唤小鬼 688 / 虚空行者 697 / 魅魔 712 / 地狱猎犬 691
--- ★ 80级/外服技能（痛苦无常/鬼影缠身/腐蚀之种/痛苦诅咒/厄运诅咒/灵魂碎裂/
---   地狱火/暗影烈焰/混乱之箭/邪甲术/召唤恶魔卫士/灵魂链接）本层不再引用。
+-- ★ 80 级技能：2026-11-23 无限服已实装，混乱之箭/灵魂之火/痛苦诅咒/
+--   厄运诅咒/邪甲术/召唤恶魔卫士 按 SpellKnown + WR_SpellUsable 门控恢复。
 -- ============================================================
 
 if WR_PlayerClass ~= "WARLOCK" then return end
@@ -48,7 +48,7 @@ WD.Defaults = {
     SS_HM_BANE_KIND = 1,          --   1=痛苦灾祸 2=末日灾祸
     SS_HM_BANE_TTD = 12,          --   预判 12 秒
     SS_HM_CURSE_ON = true,        -- 诅咒类总开关（截图默认勾）
-    SS_HM_CURSE_KIND = 1,         --   1元素 2虚弱 3鲁莽 4语言 5疲劳
+    SS_HM_CURSE_KIND = 1,         --   1元素 2虚弱 3鲁莽 4语言 5疲劳 6痛苦 7厄运
     SS_HM_CURSE_TTD = 0,          --   预判 关闭 = 都放
     -- 读条引导窗（截图：引导=吸灵魂/吸生命；读条=烧尽 → 暗影箭）
     SS_HM_CAST = true,            -- 读条引导总开关
@@ -64,14 +64,17 @@ WD.Defaults = {
     SS_HM_AYJ = true,             -- 暗影箭（读条填充）
     -- 护甲 / 召唤 / 功能
     SS_HM_ARMOR = true,           -- 护甲总开关
-    SS_HM_ARMOR_KIND = 2,         --   1=恶魔皮肤 2=魔甲术（截图默认魔甲术）
+    SS_HM_ARMOR_KIND = 2,         --   1=恶魔皮肤 2=魔甲术 3=邪甲术（80 级）
     SS_HM_SUMMON = true,          -- 召唤宠物总开关
     SS_HM_SUM_IMP = true,         --   小鬼
     SS_HM_SUM_VW = false,         --   虚空行者
     SS_HM_SUM_SU = false,         --   魅魔
     SS_HM_SUM_FH = false,         --   地狱猎犬
+    SS_HM_SUM_FG = false,         --   恶魔卫士（80 级）
     SS_HM_TAB = true,             -- 切换目标
     SS_HM_AZS = true,             -- 暗灼（暗影灼烧斩杀，截图默认勾）
+    SS_HM_RS_CB = true,           -- 混乱之箭（80 级，CD 好了就打）
+    SS_HM_RS_SF = true,           -- 灵魂之火（80 级，爆燃窗口读条）
     SS_HM_ZDZZ = true,            -- 种族爆
     -- 拉条
     SS_HM_LTFL = 30,              -- 生命分流：蓝低于 30%
@@ -98,12 +101,13 @@ function WD.InitDefaults()
     end
     if not WD.Migrated then
         WD.Migrated = true
-        -- 旧档迁移：SS_HM_HJ（1邪甲 2魔甲 3禁用）→ 新护甲二选一
-        -- 邪甲术本服 60 级不存在 → 回退魔甲术（与截图默认一致）
+        -- 旧档迁移：SS_HM_HJ（1邪甲 2魔甲 3禁用）→ 新护甲三选一
         if PigSet.SS_HM_HJ ~= nil then
             local sel = tonumber(PigSet.SS_HM_HJ)
             if sel == 3 then
                 PigSet.SS_HM_ARMOR = false
+            elseif sel == 1 then
+                PigSet.SS_HM_ARMOR_KIND = 3
             else
                 PigSet.SS_HM_ARMOR_KIND = 2
             end
@@ -303,7 +307,10 @@ end
 function WD.ArmorStep()
     if not WD.On("SS_HM_ARMOR", true) then return false end
     local want, slot
-    if WD.Val("SS_HM_ARMOR_KIND", 2) == 1 then
+    local kind = WD.Val("SS_HM_ARMOR_KIND", 2)
+    if kind == 3 and WD.SpellKnown("邪甲术") then
+        want, slot = "邪甲术", 1
+    elseif kind == 1 then
         want, slot = "恶魔皮肤", 93
     else
         want, slot = "魔甲术", 9
@@ -337,6 +344,8 @@ function WD.SummonStep()
         sel = 4
     elseif WD.On("SS_HM_SUM_FH", false) then
         sel = 5
+    elseif WD.On("SS_HM_SUM_FG", false) and WD.SpellKnown("召唤恶魔卫士") then
+        sel = 6
     end
     if not sel then return false end
     if WR_WarlockAutoSummonPet_BExt == nil then return false end
@@ -434,6 +443,8 @@ WD.CURSES = {
     [3] = { name = "鲁莽诅咒", slot = 96 },
     [4] = { name = "语言诅咒", slot = 101 },
     [5] = { name = "疲劳诅咒", slot = 109, talent = true },
+    [6] = { name = "痛苦诅咒", slot = 3 },
+    [7] = { name = "厄运诅咒", slot = 24, doom = true },
 }
 
 function WD.DotStep()
@@ -507,6 +518,7 @@ function WD.DotStep()
     if WD.On("SS_HM_CURSE_ON", false) then
         local rec = WD.CURSES[WD.Val("SS_HM_CURSE_KIND", 1)] or WD.CURSES[1]
         local ttdNeed = WD.Val("SS_HM_CURSE_TTD", 0)
+        if rec.doom and ttdNeed < 60 then ttdNeed = 60 end   -- 厄运诅咒一跳 60 秒
         if (ttdNeed <= 0 or T > ttdNeed)
            and (rec.talent ~= true or WD.SpellKnown(rec.name))
            and needRefresh(rec.name)
@@ -564,6 +576,16 @@ function WD.CastStep()
 
     -- 读条组（从上到下就是先后）：烧尽 → 暗影箭
     if WD.On("SS_HM_CAST_RD", true) then
+        -- 灵魂之火：80 级，爆燃（燃烧后）窗口内优先读
+        if WD.On("SS_HM_RS_SF", true) and not PlayerMove
+           and WD.SpellKnown("灵魂之火")
+           and WR_GetUnitBuffTime("player", "爆燃") > 0
+           and WR_SpellUsable ~= nil then
+            local okSF, usableSF = pcall(WR_SpellUsable, "灵魂之火", true)
+            if okSF and usableSF == true then
+                if WD.Show("灵魂之火", 38) then return true end
+            end
+        end
         if WD.On("SS_HM_RJ", true) and not PlayerMove and WR_SpellUsable ~= nil then
             local ok, usable = pcall(WR_SpellUsable, "烧尽", true)
             if ok and usable == true then
@@ -586,6 +608,15 @@ end
 function WD.CoreStep()
     if not WD.TargetOK or not WD.InRange then return false end
     if WD.Casting or WD.Channel then return false end
+    -- 混乱之箭：80 级毁灭核心，CD 好了就打，不依赖献祭窗口。
+    if WD.On("SS_HM_RS_CB", true) and WD.SpellKnown("混乱之箭")
+       and WR_SpellUsable ~= nil then
+        local okCB, usableCB = pcall(WR_SpellUsable, "混乱之箭", true)
+        if okCB and usableCB == true then
+            if WD.Show("混乱之箭", 52) then return true end
+        end
+    end
+
     -- ★ 2026-11-23 移植：燃烧会吃掉献祭，只在献祭末段（≤1.2 秒）或目标将死时收尾，
     --   不再「有献祭就打」，避免剪断最后一跳。
     local P = WR_WarlockPort
@@ -739,6 +770,7 @@ WD.PopupDefs = {
               options = {
                   { id = 1, name = "元素诅咒" }, { id = 2, name = "虚弱诅咒" }, { id = 3, name = "鲁莽诅咒" },
                   { id = 4, name = "语言诅咒" }, { id = 5, name = "疲劳诅咒" },
+                  { id = 6, name = "痛苦诅咒" }, { id = 7, name = "厄运诅咒" },
               } },
             { type = "slider", var = "SS_HM_CURSE_TTD", label = "预判", default = 0, suffix = "秒", minv = 0, maxv = 60, indent = 36 },
         },
@@ -756,6 +788,7 @@ WD.PopupDefs = {
             .. "宏：/WARLOCK_CAST 切换（后面加 on 开、off 关）",
         rows = {
             { type = "check", var = "SS_HM_CAST", label = "读条引导", default = true },
+            { type = "check", var = "SS_HM_RS_CB", label = "混乱之箭（80 级）", default = true, indent = 18 },
             { type = "check", var = "SS_HM_CAST_CH", label = "引导", default = true, indent = 18 },
             { type = "cslider", var = "SS_HM_DS", pvar = "SS_HM_DS_TTD", pdefault = 5, label = "吸取灵魂", default = true, suffix = "秒", minv = 0, maxv = 30, indent = 36 },
             { type = "slider", var = "SS_HM_DS_HP", label = "血量", default = 10, suffix = "%", minv = 0, maxv = 100, indent = 54 },
@@ -763,6 +796,7 @@ WD.PopupDefs = {
             { type = "radio", var = "SS_HM_XSM_MODE", default = 1, perRow = 2, indent = 54,
               options = { { id = 1, name = "无脑" }, { id = 2, name = "看血量" } } },
             { type = "check", var = "SS_HM_CAST_RD", label = "读条", default = true, indent = 18 },
+            { type = "check", var = "SS_HM_RS_SF", label = "灵魂之火（80 级，爆燃窗口）", default = true, indent = 36 },
             { type = "check", var = "SS_HM_RJ", label = "烧尽", default = true, indent = 36 },
             { type = "check", var = "SS_HM_AYJ", label = "暗影箭（填充）", default = true, indent = 36 },
         },
@@ -781,6 +815,7 @@ WD.PopupDefs = {
             { type = "check", var = "SS_HM_SUM_VW", label = "虚空行者", default = false, indent = 18 },
             { type = "check", var = "SS_HM_SUM_SU", label = "魅魔", default = false, indent = 18 },
             { type = "check", var = "SS_HM_SUM_FH", label = "地狱猎犬", default = false, indent = 18 },
+            { type = "check", var = "SS_HM_SUM_FG", label = "恶魔卫士（80 级）", default = false, indent = 18 },
         },
     },
     SS_HM_ARMOR = {
@@ -792,7 +827,7 @@ WD.PopupDefs = {
         rows = {
             { type = "check", var = "SS_HM_ARMOR", label = "护甲", default = true },
             { type = "radio", var = "SS_HM_ARMOR_KIND", default = 2, perRow = 2, indent = 18,
-              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" } } },
+              options = { { id = 1, name = "恶魔皮肤" }, { id = 2, name = "魔甲术" }, { id = 3, name = "邪甲术（80 级）" } } },
         },
     },
     SS_HM_PORT = {

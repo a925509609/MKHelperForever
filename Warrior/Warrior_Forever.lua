@@ -9,6 +9,9 @@ if WR_PlayerClass and WR_PlayerClass ~= "WARRIOR" then return end
 -- ============================================================
 
 function WR_WarriorForeverRotation()
+    if WR_WarriorPort and type(WR_WarriorPort.Sync) == "function" then
+        pcall(WR_WarriorPort.Sync)
+    end
     local spec = WR_GetMyTalent()
     local isForever = WR_Forever_ClientInfo().isForever
     -- 非 Forever 客户端：回退原 SoD 实现

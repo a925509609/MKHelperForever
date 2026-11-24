@@ -3,7 +3,7 @@
 -- ==========================================
 
 -- 当前版本号（用于显示和哈希校验）
-local CurrentVersion = "2026-11-23"
+local CurrentVersion = "2026-11-24"
 
 -- 销售标识（防盗版标记）
 local _GxSaleTag = "9"
@@ -15,6 +15,88 @@ local FontSize = 16
 -- 更新日志正文（按时间倒序排列）
 -- ==========================================
 local UpdateContent = [[
+【防骑】2026-11-24（清洁术指示块按 HiganbanaWX 的 AddAuraGroup 五格像素方案改造）
+- 需求：把 player 清洁术指示块从单槽 AddAuraSlot 改成彼岸花（HiganbanaWX）同款
+  AddAuraGroup 五格：引擎一次维护至多 5 个按钮，每个可驱散减益占一格，插件
+  不读任何 secret 光环字段，外部 AHK 直接读屏。
+- 改法（Paladin/Paladin_Forever.lua）：
+  ① 新增 WR_PaladinForever_CleanseIndicatorGroupInitFrameFor：每个按钮在
+     initializeFrame（封存前唯一合法写窗口）里写两块像素——
+     · OVERLAY 7：10×10 紫色块，屏幕 RGB=0x843888，老 AHK 采样 (x+1,y+3) 不变；
+     · OVERLAY 8：1×1 驱散类型像素，AddDispelTypeTexture + PreserveAsset +
+       customDispelColorMap（红通道 10/20/30/40/50 = 魔法/诅咒/疾病/中毒/激怒，
+       彼岸花同款编码）；
+  ② 指示块装配优先 pcall(frame.AddAuraGroup, key, filter, { maxFrameCount=5,
+     layout={elementSpacingX=0,elementSpacingY=0}, initializeFrame=... })；
+     AddAuraGroup 缺失/抛错时退回原 AddAuraSlot 路径；
+  ③ 五格按钮 OnShow/OnHide 改为 shownCells 计数：只有全部格归零才算「引擎明确
+     没有」，避免一格清空把其它格仍在的减益判掉；presence 探针遍历全部格；
+  ④ CleanseIndicatorPaint 同步重涂五格紫色块；/FH_QJS_DEBUG 增加「通道=
+     AddAuraGroup×5 / 格按钮=N / 类型采样=(x+5,y)+6n」。
+- 验证：test_paladin_cleanse_slot_channel.py 50 项全过（新增 A1b/A1b2/A1e/A1f/
+  A1g/A1h/A1i：组装配、五格、10 个初始化窗口、类型像素注册）；
+  全量 Lua 语法 221/221。
+
+【核心】2026-11-24（团队目标有效性：raid1target 的 secret 名字被当表键）
+- 用户报错：RaidTarget_Validity.lua:86 attempted to index a table that cannot be
+  indexed with secret keys；unit="raid1target"，targetName=<secret string>。
+- 根因：UnitName(unit) 在受限内容里返回 secret string，ShouldSkipTarget 直接
+  EXCLUDED_MOBS[targetName]，Lua 拒绝用 secret 键索引普通表。
+- 修复（Core/RaidTarget_Validity.lua）：
+  ① 新增 secret 安全读取 IsSecretValue / SafeUnitName / SafeUnitGUID / SafeBool / SafeAuraName；
+  ② 黑名单与「瓦格里暗影戒卫者」名字比较先降级 nil，读不到就不按名字判定；
+  ③ HasBuff / HasDebuff 对 secret 光环名按未知处理，不比较、不误跳过；
+  ④ 团队人数、UnitExists、UnitCanAttack、UnitIsEnemy、UnitAffectingCombat、
+     UnitGUID 全部收敛为普通值，secret 一律当未知。
+- 验证：test_raid_target_secret.py 5 项全过；全量 Lua 语法 221/221。
+【防骑】2026-11-24（清洁术战斗中不驱散·三次修正：槽位容器装配被 SetEnabled 失败拖死）
+- 用户口径：「战斗中还是不用清洁术，脱战能正常驱散」。真机 /FH_QJS_DEBUG（战斗中）实证：
+  槽位容器 就绪=0/8 通道=不可用；player slot=nil/hook=ok/帧=无 —— hook=ok 是旧诊断把
+  「已判死但 hookOK=true」误报成 ok，掩盖了真正根因。
+- 根因：WR_PaladinForever_CleanseSlotEnsure 装配末段 SetEnabled(false)→SetEnabled(true)
+  在受限内容（光环 secret）抛错被 pcall 吞成 okE=false → 每 5 秒退避重试 → 3 次后整条记录
+  dead → 战斗中 8 个槽位全部 0/8、通道不可用。EUI AK.CreateContainerShell / MMauto 生产容器
+  装配都从不调用 SetEnabled，模板默认即启用态。
+- 修复（Paladin/Paladin_Forever.lua · Paladin_Forever_CleanseFix.lua）：
+  ① 去掉 SetEnabled(false)/(true) 组合，改为一次 pcall(SetEnabled,true) 且失败不致命；
+  ② 判死记录允许丢弃旧容器后重建，本会话内不再永久 0/N；
+  ③ initializeFrame 留住封存按钮句柄 rec.button，IsShown/HasAuraInstance 只读探针兜底生效；
+  ④ 诊断 hook 状态 dead 优先于 hookOK，并打印 failStage（AddAuraSlot/SetUnit/NoHook）；
+  ⑤ CleanseFix 补一条脱战名称发现驱动（旧驱动帧随快照层存在被整体停用 → 已发现名字恒 0）。
+- 验证：test_paladin_cleanse_slot_channel.py 43 项全过（新增 E1/E1b/E2/E2b：SetEnabled 抛错仍 ready、不判死）；
+  全量 Lua 语法 221/221。
+
+【牧师】2026-11-24（从客户端二进制挖 API：血量与机密策略全清单 + /mkpttd 探针 v2 + GUID 直查通道）
+- 做法：对 Wow.exe 做字符串提取，拿到本客户端真实注册的 Lua API 名与 C_Secrets 用法串，不再靠猜。
+- 血量相关只有 5 条：UnitHealth / UnitHealthMax / UnitHealthMissing / UnitHealthPercent / UnitPercentHealthFromGUID（最后两条是 12.x 新增，仓库此前没用过）。
+- 机密策略 API（C_Secrets）：ShouldUnitHealthMaxBeSecret / ShouldUnitIdentityBeSecret / CanCompareUnitTokens / ShouldUnitComparisonBeSecret / ShouldUnitStatsBeSecret / ShouldAurasBeSecret / ShouldCooldownsBeSecret / ShouldUnitPower* / ShouldUnitThreat* / GetSpellCooldownSecrecy 等；SecrecyLevel 枚举 = NeverSecret / ContextuallySecret / AlwaysSecret。客户端里没有 ShouldUnitHealthBeSecret，血量与 HealthMax 共用一条策略。
+- 引擎内建 Lua 函数：issecretvalue / canaccesssecrets / canaccessvalue / secretunwrap / secretwrap / scrubsecretvalues / settablesecurity / securecallmethod。
+- 代码：
+  ① WR_PriestPainBarPct 新增 ⑤ UnitPercentHealthFromGUID（GUID 读得到时直查，兼容 0~1 与 0~100 两种口径；取错方向只会少拦一次，不会满血误拦）；
+  ② /mkpttd 重写为 10 段探针：A 原生四件套 / B 曲线 Pct / C GUID 直查 / D securecall(UnitHealth) / E C_Secrets 策略 / F 板池 / G 条内 Value·MinMax·宽·填充宽·UV / H EUI 框体 / I 百分比文字 / J TTD 汇总，每项标 secret 或数字。
+- 验证：test_priest_pain_slot.py 101 项全过（新增 P64 GUID 直查、P64c secret 当未知、P61b-h 探针十段）；全量 Lua 语法 219/219。
+
+【牧师】2026-11-24（残血仍上痛·第二轮：姓名板不在时改读 EUI 单位框体目标框 + 血量通道自述）
+- 用户口径：「怪血量百分之10以下还是上了痛」，真机 `血条=无 样本=无`。
+- 判断：WR_PriestPainBarPct 整体返回 nil（不是 TTD 门判错），TTD 恒未知 → 按「未知放行」上了痛。
+- 修复（Priest/Priest_Forever.lua）：
+  ① 新增 WR_PriestEUIUnitFrame：直接取全局 EllesmereUIUnitFrames_Target 的 .Health（EUI_UnitFrames_Builders.lua:835；版本差异时扫 EllesmereUIUnitFrames_Hider 子帧按 _euiUnit=="target" 认）；
+  ② WR_PriestPainBarPct 新增 ③ EUI 单位框体通道（姓名板关掉/目标没板子时唯一还在更新的真实血条），并把命中来源写进 WR_PriestPainBarSrc（板几何/板文字/暴雪板/EUI框体/框体名）；
+  ③ /mkpwand 血条行追加 (来源) 与 `板=N 缓存=<bool> 框体=<bool>`，下次真机一行定位卡点。
+- 验证：test_priest_pain_slot.py 95 项全过（新增 P63/P63b）；全量 Lua 语法 219/219。
+
+【牧师】2026-11-23（残血照样上痛：目标血量百分比读不到 · EUI 板子定位 + UV 裁剪 + 文字通道 + /mkpttd 探针）
+- 用户口径：「残血还是会上痛」。
+- 真机 /mkpwand：TTD=8888.00/未知 提示=未知 键=GUID 记忆=16.31，`血条=无 样本=无` → WR_PriestPainBarPct 全程 nil → TTD 恒未知 → 「活不过一个 DOT 就不上痛」被无条件放行。
+- 根因：只查 EllesmereNameplates_NS._cachedTargetPlate。EUI 的 ns.plates 是按 nameplateN 存的（EUI_Nameplates_Events.lua:422），`plates["target"]` 永远 nil；缓存一旦为空整条通道判死。
+- 修复（Priest/Priest_Forever.lua）：
+  ① 新增 WR_PriestPlateByUnit：缓存优先，其次扫 ns.plates 的 plate.unit + UnitIsUnit（唯一不受 secret 影响的比较），再退 ns.friendlyPlates；
+  ② WR_PriestBarFillPct 增加 UV 裁剪通道（宽度恒满格、填充走 GetTexCoord 的 StatusBar）；
+  ③ 几何全不可读时读 hpText / hpNumber 的百分比文字（引擎侧 SetFormattedText 产物）；
+  ④ 目标框体候选扩到 TargetFrame / ElvUF_Target / PitBull / oUF / ShadowedUF；
+  ⑤ 新增 /mkpttd：逐条打印 EUI 板（板数/当前板/几何/文字）、暴雪板、框体候选、UnitHealth 系列口径、TTD 与门判定。
+- 验证：test_priest_pain_slot.py 93 项全过（新增 P59-P62）；全量 Lua 语法 218/218。
+
 【牧师】2026-11-23（暗言术：痛切目标再切回又补一发：按目标钥匙记忆 + 换目标沉降闸）
 - 用户口径：「我切目标再切回有痛的目标后，还会上一次痛，识别不到目标的痛」。
 - 真机日志：换目标=44938.54 / asked=44938.63 / 施放=44939.07 —— 切回后 0.5 秒内重上一发。

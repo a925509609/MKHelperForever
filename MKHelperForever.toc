@@ -53,12 +53,12 @@
 #   文件仍保留在 DeathKnight\ 目录下，待暴雪后续开放可直接恢复。
 # ============================================================
 
-## Title:|cffFF69B4 MKHelperForever|cff00ff00 2026-11-23
-## Title-zhCN: |cffFF69B4 MKHelperForever|cff00ff00 2026-11-23
+## Title:|cffFF69B4 MKHelperForever|cff00ff00 2026-11-24
+## Title-zhCN: |cffFF69B4 MKHelperForever|cff00ff00 2026-11-24
 ## Notes: Rotation helper adapted for World of Warcraft: Forever (Classic+).
 ## Notes-zhCN: 面向《魔兽世界：无限》(Forever / Classic+) 的循环助手；含首发副本、种族特长与天赋技能数据层。
 ## Author: miao
-## Version: 1.0-forever.20261123
+## Version: 1.0-forever.20261124
 ## IconTexture: Interface\AddOns\MKHelperForever\MKHelperForever.tga
 ## SavedVariablesPerCharacter: PigSet
 ## SavedVariables: MyAddon_SaveData, MKHelperForeverBridgeGrid
@@ -139,6 +139,7 @@ Paladin\Paladin_Holy_ShieldFreedom.lua
 Paladin\Paladin_Protection.lua
 Paladin\Paladin_Retribution.lua
 Paladin\Paladin_Forever.lua
+Paladin\Paladin_Forever_CleanseFix.lua
 Paladin\Paladin_Retribution_Features.lua
 Paladin\Paladin_Forever_Ret.lua
 Paladin\Paladin_Forever_Prot.lua
@@ -172,6 +173,7 @@ Mage\Mage_Arcane.lua
 Mage\Mage_Fire.lua
 Mage\Mage_Frost.lua
 Mage\Mage_Forever.lua
+Mage\Mage_Forever_Port.lua
 Mage\Mage_Arcane_Features.lua
 Mage\Mage_Fire_Features.lua
 Mage\Mage_Forever_Arcane.lua
@@ -185,6 +187,7 @@ Warrior\Warrior_Arms.lua
 Warrior\Warrior_Fury.lua
 Warrior\Warrior_Protection.lua
 Warrior\Warrior_Forever.lua
+Warrior\Warrior_Forever_Port.lua
 Warrior\Warrior_Arms_Features.lua
 Warrior\Warrior_Forever_Arms.lua
 Warrior\Warrior_Fury_Features.lua

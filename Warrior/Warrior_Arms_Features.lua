@@ -79,6 +79,13 @@ function WA.InitDefaults()
     setb("WQZ_LM", true)          -- 鲁莽
     setb("WQZ_ZDZZ", true)        -- 种族爆发
 
+    -- 80 级技能（默认开启；没学由 SpellKnown 闸门跳过）
+    setb("WQZ_LRFB", true)        -- 利刃风暴
+    setb("WQZ_SPTZ", true)        -- 碎裂投掷
+    setb("WQZ_YYTZ", true)        -- 英勇投掷
+    setb("WQZ_CU_SD", true)       -- 猝死：无视血量斩杀
+    setb("WQZ_CU_BS", true)       -- 血之气息：瞬发猛击
+
     -- 拉条默认值（截图口径）
     setn("WQZ_SPZ", 30)           -- 顺劈斩怒气
     setn("WQZ_YYDJ", 20)          -- 英勇打击怒气
@@ -485,6 +492,32 @@ end
 WA._whirlwindState = WA._whirlwindState or 0
 function WA.GetWhirlwindState() return WA._whirlwindState or 0 end
 function WA.SetWhirlwindState(v) WA._whirlwindState = tonumber(v) or 0 end
+
+-- ============================================================
+-- 3.9 80 级技能门（学了才用 + 本地 CD 记账）
+-- ============================================================
+function WA.Ready80(spell)
+    local P = WR_WarriorPort
+    if P and type(P.Ready) == "function" then return P.Ready(spell) end
+    return true
+end
+
+function WA.Spell80Ready(spell)
+    if not WA.SpellKnown(spell) then return false end
+    if type(WR_SpellUsable) ~= "function" then return false end
+    if not WR_SpellUsable(spell, true) then return false end
+    return WA.Ready80(spell)
+end
+
+function WA.HasSuddenDeath()
+    local P = WR_WarriorPort
+    return P ~= nil and type(P.HasSuddenDeath) == "function" and P.HasSuddenDeath() == true
+end
+
+function WA.HasBloodsurge()
+    local P = WR_WarriorPort
+    return P ~= nil and type(P.HasBloodsurge) == "function" and P.HasBloodsurge() == true
+end
 
 -- ============================================================
 -- 4. 一次性插入

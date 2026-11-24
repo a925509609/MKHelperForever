@@ -17,8 +17,8 @@
 --   暴风雪 8427 / 魔爆术 8439 / 冰霜新星 865 / 闪现术 1953 / 法术反制 2139 /
 --   解除次级诅咒 475 / 法术吸取 30449 / 奥术智慧 1461 / 冰甲术 7302 /
 --   魔甲术 6117 / 唤醒 12051。
---   ★ 80级/SoD 特有技能（活动炸弹/镜像/冰冷血脉/法力宝石/法术连击等）
---     本服不存在或不属于火法页，本层不再引用。
+--   ★ 80 级技能（活动炸弹 / 法术连击 / 龙息术 / 镜像）已按「学了才用」恢复：
+--     统一走 SpellKnown 闸门，没学自动跳过，不影响 60 级循环。
 -- ============================================================
 
 if WR_PlayerClass ~= "MAGE" then return end
@@ -72,6 +72,10 @@ MF.Defaults = {
     -- 爆发（截图：燃烧 / 种族爆发）
     HY_ZD_RS = true,             -- 燃烧
     HY_ZDZZ = true,              -- 种族爆发
+    -- 80 级技能（学了才用；没学由 SpellKnown 闸门跳过）
+    HY_DOT_LB = true,            -- 活动炸弹 / 活体炸弹
+    HY_ZD_LX = true,             -- 龙息术
+    HY_ZD_MI = true,             -- 镜像
 
     -- 插入（一次性，放完自关）
     HY_CRBH = false,             -- 冰环（冰霜新星）
@@ -335,6 +339,9 @@ end
 MF.CD = {
     ["燃烧"] = 180,
     ["冲击波"] = 30,
+    ["活动炸弹"] = 12,
+    ["龙息术"] = 20,
+    ["镜像"] = 180,
     ["唤醒"] = 480,
     ["法术反制"] = 30,
     ["冰霜新星"] = 25,
@@ -350,6 +357,9 @@ MF.CD = {
 
 MF.RANK_IDS = {
     ["炎爆术"] = { 11366, 12505, 12522, 12523, 12524, 12525, 12526, 18809 },
+    ["活动炸弹"] = { 44457, 55359, 55360 },
+    ["龙息术"] = { 31661, 42949, 42950 },
+    ["镜像"] = { 55342 },
     ["灼烧"] = { 2948, 8444, 8445, 8446, 10205, 10206, 10207 },
     ["霜火之箭"] = { 401502, 1237312, 1237313 },
     ["火球术"] = { 133, 143, 145, 3140, 8400, 8401, 8402, 10148, 10149, 10150, 10151, 25306 },
@@ -695,13 +705,70 @@ function MF.InterruptStep()
 end
 
 -- ============================================================
--- 6. 爆发：燃烧 / 种族爆发
+-- 5.5 持续伤害：活动炸弹（80 级）
+-- ------------------------------------------------------------
+-- 目标身上没有活动炸弹就补；名字同时兼容 Living Bomb 别名。
+-- ============================================================
+MF.BOMB_NAMES = { "活动炸弹", "活体炸弹", "Living Bomb" }
+
+function MF.BombLeft(unit)
+    if type(WR_GetUnitDebuffTime) ~= "function" then return 0 end
+    local best = 0
+    for i = 1, #MF.BOMB_NAMES do
+        local ok, v = pcall(WR_GetUnitDebuffTime, unit or "target", MF.BOMB_NAMES[i])
+        if ok and type(v) == "number" and v > best then best = v end
+    end
+    return best
+end
+
+function MF.DotStep()
+    if not MF.On("HY_DOT_LB", true) then return false end
+    if not MF.TargetValid or not MF.InRange then return false end
+    if not MF.SpellKnown("活动炸弹") then return false end
+    local P = WR_MagePort
+    -- 优先用移植层：debuff 名兼容 + 落地确认窗
+    if P and type(P.BombOn) == "function" and P.BombOn("target") then
+        if type(P.ClearAura) == "function" then P.ClearAura("火焰", "bomb") end
+        return false
+    end
+    if MF.BombLeft("target") > 0 then return false end
+    if MF.Ready("活动炸弹") and MF.CanCast("活动炸弹") then
+        -- 刚点亮过、debuff 还没落地：压住并熄灭，避免 AHK 连按
+        if P and type(P.AuraPending) == "function"
+           and P.AuraPending("火焰", "bomb", "活动炸弹", 3, function()
+               return P.BombOn("target")
+           end) then
+            return true
+        end
+        local shown = MF.Show("活动炸弹", 3)
+        if shown and P and type(P.NoteAura) == "function" then
+            P.NoteAura("火焰", "bomb", "活动炸弹", 3, 1.25)
+        end
+        return shown
+    end
+    return false
+end
+
+-- ============================================================
+-- 6. 爆发：燃烧 / 龙息术 / 镜像 / 种族爆发
 -- ============================================================
 function MF.BurstStep()
     if MF.On("HY_ZD_RS", true)
        and MF.Ready("燃烧")
        and MF.CanCast("燃烧") then
         return MF.Show("燃烧", 58)
+    end
+    -- 龙息术（80 级）：20 秒 CD 的瞬发伤害 + 迷惑
+    if MF.On("HY_ZD_LX", true)
+       and MF.Ready("龙息术")
+       and MF.CanCast("龙息术") then
+        return MF.Show("龙息术", 24)
+    end
+    -- 镜像（80 级）：3 分钟 CD
+    if MF.On("HY_ZD_MI", true)
+       and MF.Ready("镜像")
+       and MF.CanCast("镜像") then
+        return MF.Show("镜像", 12)
     end
     -- ★★★ 2026-11-21 三十五次修复：统一走 WR_Forever_RacialBurstStep 补 CD 维。
     -- 旧实现只问 CanCast（→ WR_SpellUsable），而无限战斗中 GetSpellCooldown 是
@@ -760,6 +827,13 @@ function MF.CastStep()
     if MF.ChannelName then return true end
     if MF.CastingName then return false end
     if MF.PlayerMoving() then return false end
+
+    -- 法术连击（80 级）：触发后炎爆术瞬发，优先打出去
+    if MF.On("HY_CAST_PYRO", true)
+       and MF.HasAnyBuff({ "法术连击", "Hot Streak" })
+       and MF.CanCast("炎爆术") then
+        return MF.Show("炎爆术", 2)
+    end
 
     -- 读条组（从上到下就是先后）：炎爆术 → 灼烧 → 霜火之箭 → 火球术 → 寒冰箭
     if MF.On("HY_CAST_PYRO", true) and MF.CanCast("炎爆术") then
@@ -840,6 +914,7 @@ function MF.Run()
     if not MF.CombatGate() then MF.Sweep(); return false end
     if MF.InterruptStep() then return true end
     if MF.DispelStep() then return true end
+    if MF.DotStep() then return true end
     if MF.BurstStep() then return true end
     if MF.EvocationStep() then return true end
     if MF.AoeStep() then return true end

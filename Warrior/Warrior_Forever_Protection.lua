@@ -40,6 +40,7 @@ function WR_WarriorForeverProtection()
     PlayerMP = WR_GetUnitMP("player")
     PlayerMove = WR_PlayerMove()
     TargetRange = WR_UnitRange("target") or 999
+    local inMeleeRange = (TargetRange == nil) or (TargetRange <= 5) or (TargetRange >= 900)
     TargetInCombat = WR_UnitInCombat("target")
     UnitCount8  = WR_GetRangeHarmUnitCount(8) or 0
     UnitCount10 = WR_GetRangeHarmUnitCount(10) or 0
@@ -104,6 +105,13 @@ function WR_WarriorForeverProtection()
         end
     end
 
+    -- 狂怒回复（80 级）：血量低于拉条，180 秒 CD
+    local fnrHP = WP.Val("FZ_FNR", 35)
+    if WP.On("FZ_FNR_ON", true) and fnrHP > 0 and PlayerHP < fnrHP / 100
+       and WP.Spell80Ready("狂怒回复") then
+        if WP.Show("狂怒回复", 55) then return true end
+    end
+
     -- ===== 8. 插入（一次性，放完自关）=====
     if WP.On("FZ_TZNH_CR", false) and WP.InsertOnce("FZ_TZNH_CR", "挑战怒吼", 32) then return true end
     if WP.On("FZ_DQ_CR", false) and WP.InsertOnce("FZ_DQ_CR", "盾墙", 47) then return true end
@@ -135,6 +143,16 @@ function WR_WarriorForeverProtection()
         elseif WR_SpellUsable("拳击", true) then
             if WP.Show("拳击", 24) then return true end
         end
+    end
+
+    -- 震荡波（80 级）：30 秒 CD，防御姿态下的 AOE 眩晕 + 仇恨
+    if WP.On("FZ_ZD_CX", true) and inMeleeRange and WP.Spell80Ready("震荡波") then
+        if WP.Show("震荡波", 29) then return true end
+    end
+
+    -- 缴械（80 级）：60 秒 CD；目标无武器/免疫时施放会失败，失败后本地闸门静默
+    if WP.On("FZ_ZD_JX", true) and inMeleeRange and WP.Spell80Ready("缴械") then
+        if WP.Show("缴械", 74) then return true end
     end
 
     -- ===== 9. 嘲讽（默认关）=====
@@ -176,6 +194,12 @@ function WR_WarriorForeverProtection()
     local inRange = (TargetRange == nil) or (TargetRange <= 5) or (TargetRange >= 900)
 
     if inRange then
+        -- 12.0 复仇！触发（80 级）：免费复仇优先，避免触发过期
+        if WP.On("FZ_CU_REV", true) and WP.HasRevengeProc()
+           and WR_SpellUsable("复仇", true) then
+            if WP.Show("复仇", 18) then return true end
+        end
+
         -- 12.1 盾牌猛击：仇恨最高，转好就打
         if WR_SpellUsable("盾牌猛击", true) then
             if WP.Show("盾牌猛击", 16) then return true end

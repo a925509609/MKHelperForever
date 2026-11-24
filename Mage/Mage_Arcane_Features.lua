@@ -15,8 +15,8 @@
 --   奥术冲击（天赋）、奥术愤怒（天赋，3.5秒/6秒CD）、奥术飞弹、
 --   寒冰箭、霜火之箭、火球术、奥术智慧、冰甲术、魔甲术、冰霜新星、
 --   烈焰风暴、暴风雪、魔爆术、闪现术、法术反制、解除次级诅咒、法术吸取。
---   ★ 80级/SoD 特有技能（奥术弹幕/奥术涌动/法力宝石/镜像等）本服不存在，
---     本层不再引用。
+--   ★ 80 级技能（奥术弹幕 / 奥术涌动 / 镜像）已按「学了才用」恢复：
+--     统一走 SpellKnown 闸门，没学自动跳过，不影响 60 级循环。
 -- ============================================================
 
 if WR_PlayerClass ~= "MAGE" then return end
@@ -73,6 +73,10 @@ MA.Defaults = {
     AF_ZDASQH = true,            -- 奥术强化
     AF_ZDQDSX = true,            -- 气定神闲
     AF_ZDZZ = true,              -- 种族爆发
+    -- 80 级技能（学了才用；没学由 SpellKnown 闸门跳过）
+    AF_ZD_YX = true,             -- 镜像
+    AF_ZD_AYD = true,            -- 奥术涌动
+    AF_CAST_ABARRAGE = true,     -- 奥术弹幕（叠满后倾泻）
 
     -- 插入（一次性，放完自关）
     AF_CRBH = false,             -- 冰环（冰霜新星）
@@ -320,6 +324,9 @@ MA.CD = {
     ["奥术愤怒"] = 6,
     ["奥术强化"] = 180,
     ["气定神闲"] = 120,
+    ["奥术涌动"] = 120,
+    ["奥术弹幕"] = 3,
+    ["镜像"] = 180,
     ["唤醒"] = 480,
     ["法术反制"] = 30,
     ["冰霜新星"] = 25,
@@ -336,6 +343,8 @@ MA.CD = {
 MA.RANK_IDS = {
     ["奥术冲击"] = { 400574, 1239696, 1239697, 1239699, 1239700 },
     ["奥术愤怒"] = { 1326079, 1326080, 1326081, 1326082 },
+    ["奥术弹幕"] = { 44425, 44780, 44781 },
+    ["镜像"] = { 55342 },
     ["奥术飞弹"] = { 5143, 5144, 5145, 8416, 8417, 10211, 10212, 25345 },
     ["寒冰箭"] = { 116, 205, 837, 7322, 8406, 8407, 8408, 10179, 10180, 10181, 25304 },
     ["火球术"] = { 133, 143, 145, 3140, 8400, 8401, 8402, 10148, 10149, 10150, 10151, 25306 },
@@ -746,6 +755,18 @@ function MA.BurstStep()
        and MA.CanCast("气定神闲") then
         return MA.Show("气定神闲", 15)
     end
+    -- 奥术涌动（80 级 / SoD）：增伤开完后打，2 分钟 CD
+    if MA.On("AF_ZD_AYD", true)
+       and MA.Ready("奥术涌动")
+       and MA.CanCast("奥术涌动") then
+        return MA.Show("奥术涌动", 74)
+    end
+    -- 镜像（80 级）：3 分钟 CD，召唤后持续输出
+    if MA.On("AF_ZD_YX", true)
+       and MA.Ready("镜像")
+       and MA.CanCast("镜像") then
+        return MA.Show("镜像", 12)
+    end
     -- ★★★ 2026-11-21 三十五次修复：统一走 WR_Forever_RacialBurstStep 补 CD 维。
     -- 旧实现只问 CanCast（→ WR_SpellUsable），而无限战斗中 GetSpellCooldown 是
     -- secret → GCD 门恒成立 → 3 分钟大招被当成随时可用 → 用了还一直亮。
@@ -802,7 +823,13 @@ function MA.CastStep()
     if not MA.TargetValid or not MA.InRange then return false end
     if MA.ChannelName == "奥术飞弹" then return true end
     if MA.CastingName or MA.ChannelName then return false end
-    if MA.PlayerMoving() then return false end
+    -- 移动中：奥术弹幕（80 级）是瞬发，可边跑边打；没学就正常让出
+    if MA.PlayerMoving() then
+        if MA.On("AF_CAST_ABARRAGE", true) and MA.Ready("奥术弹幕") and MA.CanCast("奥术弹幕") then
+            return MA.Show("奥术弹幕", 61)
+        end
+        return false
+    end
 
     local mp = MA.UnitMP("player") or 0
     local clearcasting = MA.HasAnyBuff(MA.CLEARCAST_BUFFS)
@@ -835,6 +862,15 @@ function MA.CastStep()
     -- 8.1b 有节能就打：节能施法（下一发伤害法术免费）优先奥术冲击
     if clearcasting and MA.On("AF_CAST_AB", true) and MA.CanCast("奥术冲击") then
         return MA.Show("奥术冲击", 13)
+    end
+
+    -- 8.1c 奥术弹幕（80 级）：奥术冲击叠满后倾泻，避免层数断档
+    if MA.On("AF_CAST_ABARRAGE", true)
+       and arcaneOK
+       and stacks >= stackTarget
+       and MA.Ready("奥术弹幕")
+       and MA.CanCast("奥术弹幕") then
+        return MA.Show("奥术弹幕", 61)
     end
 
     -- 8.2 奥术飞弹：飞弹连射触发时优先（免费/快速）
@@ -982,6 +1018,7 @@ MA.PopupDefs = {
             { type = "check", var = "AF_CAST_CLEARCAST", label = "有节能就打", default = true },
             { type = "header", text = "技能" },
             { type = "check", var = "AF_CAST_AB", label = "奥术冲击 -奥术", default = true },
+            { type = "check", var = "AF_CAST_ABARRAGE", label = "奥术弹幕 -80级(叠满倾泻/移动)", default = true },
             { type = "check", var = "AF_CAST_AM", label = "奥术飞弹", default = true },
             { type = "check", var = "AF_CAST_FROSTBOLT", label = "寒冰箭", default = true },
             { type = "check", var = "AF_CAST_FROSTFIRE", label = "霜火之箭", default = true },

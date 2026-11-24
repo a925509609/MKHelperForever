@@ -19,8 +19,8 @@
 --   寒冰护体 11426（30 秒 CD，吸收盾 1 分钟）/ 烈焰风暴 8422 / 暴风雪 8427 /
 --   魔爆术 8439 / 闪现术 1953 / 法术反制 2139 / 解除次级诅咒 475 /
 --   法术吸取 30449 / 奥术智慧 1461 / 冰甲术 7302 / 魔甲术 6117 / 唤醒 12051。
---   ★ 80级/SoD 特有技能（狂咒/镜像/冰冷血脉/法力宝石/隐身术/深冻/寒冰宝珠/
---     召唤水元素等）本服不存在或不属于冰霜页，本层不再引用。
+--   ★ 80 级技能（深度冻结 / 冰冷血脉 / 镜像 / 寒冰宝珠 / 召唤水元素）
+--     已按「学了才用」恢复：统一走 SpellKnown 闸门，没学自动跳过。
 -- ============================================================
 
 if WR_PlayerClass ~= "MAGE" then return end
@@ -78,6 +78,12 @@ HF.Defaults = {
 
     -- 爆发（截图：种族爆发）
     BF_ZZ = true,                -- 种族爆发
+    -- 80 级技能（学了才用；没学由 SpellKnown 闸门跳过）
+    BF_SD = true,                -- 深度冻结
+    BF_ZD_BLXM = true,           -- 冰冷血脉
+    BF_ZD_MI = true,             -- 镜像
+    BF_ZD_HBBZ = true,           -- 寒冰宝珠
+    BF_ZD_SYS = true,            -- 召唤水元素
 
     -- 插入（一次性，放完自关）
     BF_CRBH = false,             -- 冰环（冰霜新星）
@@ -336,6 +342,11 @@ HF.CD = {
     ["冰霜新星"] = 25,
     ["寒冰护体"] = 30,
     ["寒冰屏障"] = 300,
+    ["深度冻结"] = 30,
+    ["冰冷血脉"] = 180,
+    ["镜像"] = 180,
+    ["寒冰宝珠"] = 60,
+    ["召唤水元素"] = 0,
     ["闪现术"] = 15,
     ["唤醒"] = 480,
     ["法术反制"] = 30,
@@ -356,6 +367,9 @@ HF.CD = {
 HF.RANK_IDS = {
     ["寒冰箭"] = { 116, 205, 837, 7322, 8406, 8407, 8408, 10179, 10180, 10181, 25304 },
     ["冰枪术"] = { 1312002, 30455 },
+    ["深度冻结"] = { 44572 },
+    ["冰冷血脉"] = { 12472 },
+    ["镜像"] = { 55342 },
     ["冰锥术"] = { 120, 127, 849, 10185, 10186 },
     ["冰霜新星"] = { 122, 865, 6131, 10230 },
     ["寒冰护体"] = { 11426, 13031, 13032, 13033 },
@@ -705,6 +719,47 @@ function HF.InterruptStep()
     return false
 end
 
+-- ============================================================
+-- 5.5 水元素（80 级）
+-- ------------------------------------------------------------
+-- 没宠物才召唤；宠物活着不重复提示。
+-- ============================================================
+function HF.PetAlive()
+    if type(UnitExists) ~= "function" then return false end
+    local ok, v = pcall(UnitExists, "pet")
+    if not ok or v ~= true then return false end
+    if type(UnitIsDeadOrGhost) == "function" then
+        local okD, dead = pcall(UnitIsDeadOrGhost, "pet")
+        if okD and dead == true then return false end
+    end
+    return true
+end
+
+function HF.PetStep()
+    if not HF.On("BF_ZD_SYS", true) then return false end
+    if not HF.SpellKnown("召唤水元素") then return false end
+    if HF.PetAlive() then return false end
+    if HF.CanCast("召唤水元素") then
+        return HF.Show("召唤水元素", 103)
+    end
+    return false
+end
+
+-- 冻结目标判定：冰霜新星 / 冰冻 / 深度冻结 任一 debuff 在身即可。
+HF.FROZEN_DEBUFFS = { "冰霜新星", "冰冻", "深度冻结", "Frozen" }
+
+function HF.FrozenTarget(unit)
+    if WR_MagePort and type(WR_MagePort.FrozenTarget) == "function" then
+        return WR_MagePort.FrozenTarget(unit)
+    end
+    if type(WR_GetUnitDebuffTime) ~= "function" then return false end
+    for i = 1, #HF.FROZEN_DEBUFFS do
+        local ok, v = pcall(WR_GetUnitDebuffTime, unit or "target", HF.FROZEN_DEBUFFS[i])
+        if ok and type(v) == "number" and v > 0 then return true end
+    end
+    return false
+end
+
 -- 寒冰护体：冰霜页特有功能开关。护盾消失就补（30 秒 CD，1 分钟盾）。
 function HF.BarrierStep()
     if not HF.On("BF_HBT", true) then return false end
@@ -719,6 +774,25 @@ end
 -- 6. 爆发：种族爆发
 -- ============================================================
 function HF.BurstStep()
+    -- 冰冷血脉（80 级）：+20% 急速 20 秒，3 分钟 CD
+    if HF.On("BF_ZD_BLXM", true)
+       and HF.Ready("冰冷血脉")
+       and HF.BuffRemain("player", "冰冷血脉") == 0
+       and HF.CanCast("冰冷血脉") then
+        return HF.Show("冰冷血脉", 21)
+    end
+    -- 镜像（80 级）：3 分钟 CD
+    if HF.On("BF_ZD_MI", true)
+       and HF.Ready("镜像")
+       and HF.CanCast("镜像") then
+        return HF.Show("镜像", 12)
+    end
+    -- 寒冰宝珠（80 级）：60 秒 CD 的 AOE 爆发
+    if HF.On("BF_ZD_HBBZ", true)
+       and HF.Ready("寒冰宝珠")
+       and HF.CanCast("寒冰宝珠") then
+        return HF.Show("寒冰宝珠", 102)
+    end
     -- ★★★ 2026-11-21 三十五次修复：统一走 WR_Forever_RacialBurstStep 补 CD 维。
     -- 旧实现只问 CanCast（→ WR_SpellUsable），而无限战斗中 GetSpellCooldown 是
     -- secret → GCD 门恒成立 → 3 分钟大招被当成随时可用 → 用了还一直亮。
@@ -776,12 +850,28 @@ function HF.CastStep()
     if HF.ChannelName then return true end
     if HF.CastingName then return false end
 
-    -- 移动中：瞬发冰枪术填充（8 秒 CD，冻结目标 +300%），读条技能打不出
+    -- 移动中：瞬发技能填充；冻结目标可丢深度冻结，其余交给冰枪术
     if HF.PlayerMoving() then
+        if HF.On("BF_SD", true) and HF.FrozenTarget()
+           and HF.Ready("深度冻结") and HF.CanCast("深度冻结") then
+            return HF.Show("深度冻结", 62)
+        end
         if HF.Ready("冰枪术") and HF.CanCast("冰枪术") then
             return HF.Show("冰枪术", 44)
         end
         return false
+    end
+
+    -- 深度冻结（80 级）：只能打冻结目标，30 秒 CD
+    if HF.On("BF_SD", true) and HF.FrozenTarget()
+       and HF.Ready("深度冻结") and HF.CanCast("深度冻结") then
+        return HF.Show("深度冻结", 62)
+    end
+
+    -- 寒冰指（80 级）：冰枪术按冻结目标结算，优先打掉触发
+    if HF.HasAnyBuff({ "寒冰指", "冰霜之指", "Fingers of Frost" })
+       and HF.Ready("冰枪术") and HF.CanCast("冰枪术") then
+        return HF.Show("冰枪术", 44)
     end
 
     -- 读条组（冰霜页截图顺序）：炎爆术 → 灼烧 → 寒冰箭 → 霜火之箭 → 火球术
@@ -864,6 +954,7 @@ function HF.Run()
     if HF.InsertStep() then return true end
     if HF.PotionStep() then return true end
     if HF.ArmorStep() then return true end
+    if HF.PetStep() then return true end
     if HF.IntellectStep() then return true end
     if HF.TargetSwitchStep() then return true end
     if not HF.CombatGate() then HF.Sweep(); return false end

@@ -9,6 +9,10 @@ if WR_PlayerClass and WR_PlayerClass ~= "MAGE" then return end
 -- ============================================================
 
 function WR_MageForeverRotation()
+    -- 移植层每 tick 维护施法回执游标（失败/成功都记），供三系查询
+    if WR_MagePort and type(WR_MagePort.Sync) == "function" then
+        pcall(WR_MagePort.Sync)
+    end
     local spec = WR_GetMyTalent()
     local isForever = WR_Forever_ClientInfo().isForever
     -- 非 Forever 客户端：回退原 SoD 实现

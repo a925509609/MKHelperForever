@@ -34,6 +34,8 @@ Mage_Menu = {
       { row = 1, column = 1, IconID = 136048, text = "|cff69CCF0奥术强化|r", tooltipText = "自动使用奥术强化（15秒内法术伤害+30%，法力消耗+30%）", saveVariable = "AF_ZDASQH", section = "爆发", defaultState = true },
       { row = 1, column = 2, IconID = 135932, text = "|cff69CCF0气定神闲|r", tooltipText = "自动使用气定神闲（下一个施法时间低于10秒的法术变瞬发）", saveVariable = "AF_ZDQDSX", section = "爆发", defaultState = true },
       { row = 1, column = 3, IconID = 135727, text = "|cff69CCF0种族爆发|r", tooltipText = "自动使用种族爆发技能", saveVariable = "AF_ZDZZ", section = "爆发", defaultState = true },
+      { row = 1, column = 4, IconID = "Interface\\Icons\\Spell_Magic_LesserInvisibilty", text = "|cff69CCF0镜像|r", tooltipText = "自动使用镜像（80级，3分钟CD，召唤镜像输出）。没学会不提示。", saveVariable = "AF_ZD_YX", section = "爆发", defaultState = true },
+      { row = 1, column = 5, IconID = "Interface\\Icons\\Spell_Arcane_ArcaneTorrent", text = "|cff69CCF0奥术涌动|r", tooltipText = "自动使用奥术涌动（80级/SoD，2分钟CD）。没学会不提示。", saveVariable = "AF_ZD_AYD", section = "爆发", defaultState = true },
       -- 插入（一次性，放完自关）
       { row = 1, column = 1, IconID = 135848, text = "|cff69CCF0冰环|r", tooltipText = "插入 冰霜新星（一次性，放完自关）", saveVariable = "AF_CRBH", section = "插入", defaultState = false },
       { row = 1, column = 2, IconID = 135826, text = "|cff69CCF0烈焰风暴|r", tooltipText = "插入 烈焰风暴（一次性，放完自关）", saveVariable = "AF_CRLYFB", section = "插入", defaultState = false },
@@ -71,9 +73,12 @@ Mage_Menu = {
       { row = 1, column = 4, IconID = 132293, text = "|cff69CCF0切换目标|r", tooltipText = "没有目标/目标死亡时，自动选择最近的可攻击目标", saveVariable = "HY_TAB", section = "功能", defaultState = true },
       { row = 1, column = 5, IconID = 136082, text = "|cff69CCF0驱散|r", tooltipText = "驱散功能：自己或小队有诅咒/疾病时用解除次级诅咒；目标有魔法增益时法术偷取。\n\n右键可分别关闭 自己 / 小队 / 法术偷取。\n宏：/MAGE_QS 切换（后面加 on 开、off 关）", saveVariable = "HY_QS", section = "功能", defaultState = true,
         onRightClick = function() if WR_MageFireFeatures then WR_MageFireFeatures.ShowOptions("HY_QS") end end },
+      { row = 2, column = 1, IconID = "Interface\\Icons\\Spell_Fire_SelfDestruct", text = "|cff69CCF0活动炸弹|r", tooltipText = "目标身上没有活动炸弹就补（80级，12秒CD / 12秒持续）。没学会不提示。", saveVariable = "HY_DOT_LB", defaultState = true },
       -- 爆发（截图：燃烧 / 种族爆发）
       { row = 1, column = 1, IconID = 135824, text = "|cff69CCF0燃烧|r", tooltipText = "自动使用燃烧（火焰法术暴击率提高，持续到 3 次非周期性爆击）", saveVariable = "HY_ZD_RS", section = "爆发", defaultState = true },
       { row = 1, column = 2, IconID = 135727, text = "|cff69CCF0种族爆发|r", tooltipText = "自动使用种族爆发技能", saveVariable = "HY_ZDZZ", section = "爆发", defaultState = true },
+      { row = 1, column = 3, IconID = "Interface\\Icons\\Spell_Fire_FireBolt02", text = "|cff69CCF0龙息术|r", tooltipText = "自动使用龙息术（80级，20秒CD，瞬发火焰伤害 + 迷惑）。没学会不提示。", saveVariable = "HY_ZD_LX", section = "爆发", defaultState = true },
+      { row = 1, column = 4, IconID = "Interface\\Icons\\Spell_Magic_LesserInvisibilty", text = "|cff69CCF0镜像|r", tooltipText = "自动使用镜像（80级，3分钟CD）。没学会不提示。", saveVariable = "HY_ZD_MI", section = "爆发", defaultState = true },
       -- 插入（一次性，放完自关；截图两行：第一行4个，第二行2个）
       { row = 1, column = 1, IconID = 135848, text = "|cff69CCF0冰环|r", tooltipText = "插入 冰霜新星（一次性，放完自关）", saveVariable = "HY_CRBH", section = "插入", defaultState = false },
       { row = 1, column = 2, IconID = 135826, text = "|cff69CCF0烈焰风暴|r", tooltipText = "插入 烈焰风暴（一次性，放完自关）", saveVariable = "HY_CRLYFB", section = "插入", defaultState = false },
@@ -113,8 +118,13 @@ Mage_Menu = {
       { row = 2, column = 1, IconID = 136082, text = "|cff69CCF0驱散|r", tooltipText = "驱散功能：自己或小队有诅咒/疾病时用解除次级诅咒；目标有魔法增益时法术偷取。\n\n右键可分别关闭 自己 / 小队 / 法术偷取。\n宏：/MAGE_QS 切换（后面加 on 开、off 关）", saveVariable = "BF_QS", section = "功能", defaultState = true,
         onRightClick = function() if WR_MageFrostFeatures then WR_MageFrostFeatures.ShowOptions("BF_QS") end end },
       { row = 2, column = 2, IconID = 135841, text = "|cff69CCF0寒冰护体|r", tooltipText = "寒冰护体功能：自己身上没有寒冰护体护盾时自动补上（吸收伤害 + 冰霜伤害提高15%，持续1分钟）。\n\n关掉后不再自动补盾。\n插入区的「寒冰护体」不受本开关控制。", saveVariable = "BF_HBT", section = "功能", defaultState = true },
+      { row = 2, column = 3, IconID = "Interface\\Icons\\Spell_Frost_FrostShock", text = "|cff69CCF0深度冻结|r", tooltipText = "目标被冻结时自动打深度冻结（80级，30秒CD，瞬发高伤）。没学会或目标没冻结不提示。", saveVariable = "BF_SD", defaultState = true },
+      { row = 2, column = 4, IconID = "Interface\\Icons\\Spell_Frost_SummonWaterElemental", text = "|cff69CCF0召唤水元素|r", tooltipText = "没有水元素时自动召唤（80级）。水元素活着不重复提示，没学会不提示。", saveVariable = "BF_ZD_SYS", defaultState = true },
       -- 爆发（截图：种族爆发）
       { row = 1, column = 1, IconID = 135727, text = "|cff69CCF0种族爆发|r", tooltipText = "自动使用种族爆发技能", saveVariable = "BF_ZZ", section = "爆发", defaultState = true },
+      { row = 1, column = 2, IconID = "Interface\\Icons\\Spell_Frost_ColdHearted", text = "|cff69CCF0冰冷血脉|r", tooltipText = "自动使用冰冷血脉（80级，3分钟CD，20秒内急速+20%）。没学会不提示。", saveVariable = "BF_ZD_BLXM", section = "爆发", defaultState = true },
+      { row = 1, column = 3, IconID = "Interface\\Icons\\Spell_Magic_LesserInvisibilty", text = "|cff69CCF0镜像|r", tooltipText = "自动使用镜像（80级，3分钟CD）。没学会不提示。", saveVariable = "BF_ZD_MI", section = "爆发", defaultState = true },
+      { row = 1, column = 4, IconID = "Interface\\Icons\\Spell_Frost_FrostBolt02", text = "|cff69CCF0寒冰宝珠|r", tooltipText = "自动使用寒冰宝珠（80级，60秒CD，AOE爆发）。没学会不提示。", saveVariable = "BF_ZD_HBBZ", section = "爆发", defaultState = true },
       -- 插入（一次性，放完自关；截图两行：第一行4个，第二行3个）
       { row = 1, column = 1, IconID = 135848, text = "|cff69CCF0冰环|r", tooltipText = "插入 冰霜新星（一次性，放完自关）", saveVariable = "BF_CRBH", section = "插入", defaultState = false },
       { row = 1, column = 2, IconID = 135826, text = "|cff69CCF0烈焰风暴|r", tooltipText = "插入 烈焰风暴（一次性，放完自关）", saveVariable = "BF_CRLYFB", section = "插入", defaultState = false },
