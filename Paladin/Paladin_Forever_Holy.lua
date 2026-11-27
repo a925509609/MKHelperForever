@@ -219,7 +219,11 @@ function WR_PaladinForeverHoly_ValidHealUnit(unit)
     end
     if type(UnitIsFriend) == "function" then
         local okF, friend = pcall(UnitIsFriend, "player", unit)
-        local fb = okF and WR_PaladinForeverHoly_SafeBool(friend) or nil
+        -- ★ 2026-11-27 修正：旧写法 `okF and SafeBool(friend) or nil` 会把
+        --   明确的 false 走 or 分支变回 nil —— 敌人焦点因此被当成「读不到」，
+        --   继续落到后面的单位检查并判为可治疗。false 必须原样保留。
+        local fb = nil
+        if okF then fb = WR_PaladinForeverHoly_SafeBool(friend) end
         if fb == false then return false end
         if fb == nil and type(UnitCanAttack) == "function" then
             local okA, attack = pcall(UnitCanAttack, "player", unit)
@@ -233,6 +237,12 @@ function WR_PaladinForeverHoly_ValidHealUnit(unit)
     if type(UnitIsPlayer) == "function" then
         local okP, isPlayer = pcall(UnitIsPlayer, unit)
         if okP and WR_PaladinForeverHoly_SafeBool(isPlayer) == false then return false end
+    end
+    -- ★★ 2026-11-27：彼岸花「不加术士」开关（挑人奶不算术士；自己是术士不受影响）
+    if WR_PaladinBH and WR_PaladinBH.Holy
+       and type(WR_PaladinBH.Holy.ShouldSkipUnit) == "function" then
+        local okW, skipW = pcall(WR_PaladinBH.Holy.ShouldSkipUnit, unit)
+        if okW and skipW == true then return false end
     end
     if type(WR_UnitRange) == "function" then
         local okR, range = pcall(WR_UnitRange, unit)
@@ -300,7 +310,17 @@ function WR_PaladinForeverHoly_PickBest(threshold, mode)
     end
 
     -- ① Core 权重（优先级 Debuff / 坦克 / 脆皮 / 队伍模式已在 WR_GetUnitWeight 内处理）
-    if type(WR_GetHealthMaxWeightUnit) == "function" then
+    --   ★★ 2026-11-27：彼岸花坦克权重非 0 时跳过 Core 分支。Core 的权重在它自己的
+    --   local 函数里，本层改不到；若继续先走 Core，它返回的「最低血量单位」会被
+    --   直接采用，本地扫描里的 AdjustScore 永远轮不到 → 拉条看起来没反应。
+    --   权重 = 0（默认）仍走 Core，保持原手感与效率。
+    local tankWeightActive = false
+    if WR_PaladinBH and WR_PaladinBH.Holy
+       and type(WR_PaladinBH.Holy.TankWeight) == "function" then
+        local okTW, tw = pcall(WR_PaladinBH.Holy.TankWeight)
+        tankWeightActive = okTW and type(tw) == "number" and tw ~= 0
+    end
+    if not tankWeightActive and type(WR_GetHealthMaxWeightUnit) == "function" then
         local ok, unit = pcall(WR_GetHealthMaxWeightUnit)
         if ok and type(unit) == "string" and unit ~= "Nothing"
            and WR_PaladinForeverHoly_ValidHealUnit(unit)
@@ -327,12 +347,24 @@ function WR_PaladinForeverHoly_PickBest(threshold, mode)
             local hp = WR_PaladinForeverHoly_EffectiveHP(unit)
             if type(hp) == "number" and (allowFull or hp < threshold) then
                 local score = hp
-                if WR_PaladinForeverHoly_HasPriorityDebuff(unit) then score = score - 0.75 end
-                if WR_PaladinForeverHoly_IsTank(unit) then score = score - 0.02 end
-                local okSame, isFocus = pcall(function() return UnitIsUnit(unit, "focus") == true end)
-                if okSame and isFocus == true then score = score - 0.01 end
-                if best == nil or score < bestScore then
-                    best, bestHP, bestScore = unit, hp, score
+                -- ★★ 2026-11-27：彼岸花「坦克权重」（-100..100）
+                --   0 = 原行为（坦克 -0.02 微优先）；>0 多奶；<0 少奶；-100 = 不奶坦克
+                local skipUnit = false
+                if WR_PaladinBH and WR_PaladinBH.Holy
+                   and type(WR_PaladinBH.Holy.AdjustScore) == "function" then
+                    local okW, s2, skipW = pcall(WR_PaladinBH.Holy.AdjustScore, unit, hp, score)
+                    if okW and type(s2) == "number" then score = s2 end
+                    if okW and skipW == true then skipUnit = true end
+                elseif WR_PaladinForeverHoly_IsTank(unit) then
+                    score = score - 0.02
+                end
+                if not skipUnit then
+                    if WR_PaladinForeverHoly_HasPriorityDebuff(unit) then score = score - 0.75 end
+                    local okSame, isFocus = pcall(function() return UnitIsUnit(unit, "focus") == true end)
+                    if okSame and isFocus == true then score = score - 0.01 end
+                    if best == nil or score < bestScore then
+                        best, bestHP, bestScore = unit, hp, score
+                    end
                 end
             end
         end
@@ -563,6 +595,11 @@ end
 -- ============================================================
 function WR_PaladinForeverHoly()
     WR_PaladinForever_ClearStalePrompts(1.0)
+    -- ★★ 2026-11-27：彼岸花奶骑页「技能等级」——配置变了才重写宏，平时零开销
+    if WR_PaladinBH and WR_PaladinBH.Holy
+       and type(WR_PaladinBH.Holy.ApplyHealRanks) == "function" then
+        pcall(WR_PaladinBH.Holy.ApplyHealRanks)
+    end
 
     -- 0. 祝福（脱战自动补）
     if type(WR_PaladinBlessing_Auto) == "function" and WR_PaladinBlessing_Auto() then return true end

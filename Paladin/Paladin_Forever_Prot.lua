@@ -2415,6 +2415,15 @@ function WR_PaladinForeverProt()
         end
     end
 
+    -- ★★★ 2026-11-27：彼岸花防骑主循环移植层（Paladin_Forever_Prot_BH.lua）
+    --   只对 PALADIN / 防护 生效，内部再判一次专精；其他职业/专精不进这个模块。
+    --   顺序：圣殿骑士壁垒（保命）→ 愤怒审判（嘲讽）→ 迅捷审判。
+    --   返回 true 表示本 tick 已点亮色块，直接结束本轮。
+    if WR_PaladinBH and type(WR_PaladinBH.PreStep) == "function" then
+        local okBH, bhHit = pcall(WR_PaladinBH.PreStep)
+        if okBH and bhHit == true then return true end
+    end
+
     -- ★★★ 2026-11-19：清洁术提示保护窗口（战斗中不被其它色块顶掉）。
     --   清洁术点亮后窗口内每 tick 重亮 43/44/59 并直接 return true；
     --   施放成功 / 单位已无可驱散 / 窗口到期由函数内部熄灭收窗口。
@@ -3079,10 +3088,25 @@ function WR_PaladinForeverProt()
     --   ★★ 2026-11-16 用户新增「目标为我」开关 FH_SZS_TARGETME：
     --     勾选后只有当前目标（怪）的目标是玩家本人时才提示；
     --     目标不是自己 / 无目标 / 目标的目标读不到 → 一律不提示。
-    local holyShieldEligible = (PigSet == nil or PigSet.FH_SZS ~= false)
+    -- ★★★ 2026-11-27：彼岸花「圣盾」右键三条件（卡CD / 怪的目标是我 / 自身血量）
+    --   任一满足即补；勾了「卡CD使用」时身上有没有盾都打，另外两条要求身上没盾。
+    --   BH 模块返回 nil = 未接管（总开关关 / 非防护）→ 回退 MK 原规则。
+    local holyShieldBase = (PigSet == nil or PigSet.FH_SZS ~= false)
         and WR_PaladinForever_SpellKnown("神圣之盾")
-        and (PigSet == nil or PigSet.FH_SZS_TARGETME ~= true
-             or WR_PaladinForever_TargetTargetIsPlayer())
+    local holyShieldCond = nil
+    if holyShieldBase and WR_PaladinBH
+       and type(WR_PaladinBH.HolyShieldByConditions) == "function" then
+        local okCond, cond = pcall(WR_PaladinBH.HolyShieldByConditions)
+        if okCond then holyShieldCond = cond end
+    end
+    local holyShieldEligible
+    if holyShieldCond ~= nil then
+        holyShieldEligible = holyShieldBase and holyShieldCond == true
+    else
+        holyShieldEligible = holyShieldBase
+            and (PigSet == nil or PigSet.FH_SZS_TARGETME ~= true
+                 or WR_PaladinForever_TargetTargetIsPlayer())
+    end
     -- 奉献（受面板「自动 奉献」FH_FX 控制；蓝量 ≥30%、近战 5 码内）
     --   ★ 目标数量门单独由 tryConsecrate(minCount) 传入：
     --     ★★ 2026-11-10 用户口径：奉献仅在 8 码内目标 ≥3 个时使用；
@@ -3103,9 +3127,17 @@ function WR_PaladinForeverProt()
     --     但保留复核可防止将来有人复用闭包时漏门（开销可忽略）。
     local function tryConsecrate(minCount)
         if not consecEligible then return false end
+        -- ★ 2026-11-27：彼岸花页的「奉献」拉条，0 = 关闭（传 nil 表示关闭）
+        if minCount == nil then return false end
         if (tonumber(UnitCount8) or 0) < (minCount or 0) then return false end
         if not WR_PaladinForever_CanHitTarget("奉献", "target") then return false end
         return WR_PaladinForever_ShowSkillCD("奉献", 5, 8)
+    end
+    -- 彼岸花「奉献」数量阈值：拉条 FH_FX_N（默认 3）；拉条拉到 0 = 不铺奉献
+    local fxMinCount = 3
+    if WR_PaladinBH and type(WR_PaladinBH.ConsecrationMin) == "function" then
+        local okFx, fxN = pcall(WR_PaladinBH.ConsecrationMin)
+        if okFx then fxMinCount = fxN end
     end
     local function tryJudge()
         if not judgeEligible then return false end
@@ -3159,7 +3191,8 @@ function WR_PaladinForeverProt()
     if aoeMode then
         -- ★ 多目标：严格按用户指定顺序，不做 Ready-first 重排
         -- ★★ 2026-11-10 用户口径「奉献改为3目标使用」：2 个目标不铺奉献，从审判开始。
-        if tryConsecrate(3) then return true end
+        -- ★ 2026-11-27：阈值改由彼岸花拉条 FH_FX_N 控制（默认 3，0 = 关闭）
+        if tryConsecrate(fxMinCount) then return true end
         if tryJudge() then return true end
         -- ★★★ 2026-11-13：愤怒之锤（<20% 斩杀）插在审判之后、神圣打击之前：
         --   审判仍是仇恨/嘲讽 backbone 第一位；目标进入斩杀线后，6 秒 CD 的
@@ -3242,7 +3275,7 @@ function WR_PaladinForeverProt()
         --   ★ 2026-11-10 后本行在单体链里实际不可达：UnitCount8 ≥2 已走上面的多目标链，
         --     而这里要求 ≥3。保留它是作为「多目标阈值将来被调高」时的安全网，
         --     语义与改动前完全一致，不会让奉献在单体场合乱放。
-        if tryConsecrate(3) then return true end
+        if tryConsecrate(fxMinCount) then return true end
 
         -- 10. 神圣之盾（若已学会；防护核心减伤）
         --   ★★ 2026-11-11 用户口径：从原第 8 步后移到「奉献」之后（本链实际是驱邪术之后）。
@@ -3273,12 +3306,10 @@ function WR_PaladinForeverProt()
     --     /target 凯雷塞斯王子（纳克萨玛斯 BOSS）。点亮 118 号色块 = 让 AHK 连按
     --     15~25 次切目标，战斗中会把当前目标强行切走，毁掉整条循环。
     --     现在 WR_SkillColor 里 ["圣殿壁垒"] 已置 nil，这里也不再调 Talent 占色块。
-    if WR_PaladinForever_CanPrompt("圣殿壁垒", 60)
-       and WR_PaladinForever_SpellKnown("圣殿壁垒") then
-        PigAlert("可施放 圣殿壁垒", 1, 0.8, 0, 1.2)
-        WR_PaladinForever_MarkPrompt("圣殿壁垒")
-        return true
-    end
+    -- ★★ 2026-11-27：原「可施放 圣殿壁垒」纯文字提示已删除 ——
+    --   彼岸花移植层给了它真正的颜色槽 72（圣殿骑士壁垒），
+    --   由 WR_PaladinBH.BarrierStep 按血量/自律/冷却判定后点亮，
+    --   不再走「只弹字、AHK 按不了」的旧通道。
     -- ★ 2026-11-10 用户要求：删除「可施放 迅捷审判」文字提示，不再提醒。
 
     -- 13. ★★ 2026-11-10 用户口径「战斗中加入自动平砍」——兜底重开平砍

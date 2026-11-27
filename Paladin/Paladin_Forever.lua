@@ -381,6 +381,10 @@ WR_PaladinForever_SpellRankIDs = {
     --   保证本地 CD / 施放确认正常推进。
     ["圣光守望"] = { 1311595, 1310911 },
     ["圣光誓约"] = { 1328548 },
+    -- ★★ 2026-11-27：彼岸花「防护」页两个天赋技能（plain2\PaladinSpec.lua 登记值）
+    ["圣殿骑士壁垒"] = { 1311015 },
+    ["圣殿壁垒"]     = { 1311015 },
+    ["迅捷审判"]     = { 1310994 },
 }
 -- 技能名 → 下一次自然冷却结束时间（Ready-first 的排序依据）
 WR_PaladinForever_FreeAt = WR_PaladinForever_FreeAt or {}
@@ -2258,6 +2262,11 @@ do
                                --      → 打断自己的治疗读条（白烧蓝、治疗量 0）。
                                "圣光术", "圣光闪现", "神圣震击", "神恩术",
                                "清洁术", "圣盾术", "圣光守望", "圣光誓约", "真理之声" }
+            -- ★★ 2026-11-27：彼岸花防骑移植层的两个新技能也要能从 spellID 反查出名字，
+            --   否则战斗中 spellName 是 secret 时记不上施放时间，壁垒/迅捷会反复点亮。
+            dynNames[#dynNames + 1] = "圣殿骑士壁垒"
+            dynNames[#dynNames + 1] = "圣殿壁垒"
+            dynNames[#dynNames + 1] = "迅捷审判"
             for i = 1, #dynNames do
                 local nm = dynNames[i]
                 local ok, id = pcall(WR_ResolveSpellID, nm)
@@ -6226,7 +6235,8 @@ function WR_PaladinForever_CleanseSlotPresence(unit)
         end
         -- 五格组：任一格确实持有光环 → true；全部格都明确读到 false → false；
         -- 只要有一格读不到就不下「没有」的结论（false 负向会漏驱，宁可回 nil）。
-        if type(rec.buttons) == "table" and #rec.buttons > 0 then
+        local hasGroup = type(rec.buttons) == "table" and #rec.buttons > 0
+        if hasGroup then
             local allRead = true
             for i = 1, #rec.buttons do
                 local v = probeHasAura(rec.buttons[i])
@@ -6237,24 +6247,40 @@ function WR_PaladinForever_CleanseSlotPresence(unit)
                 plain = allRead and false or nil
             end
         end
-        if plain == nil then plain = probeHasAura(rec.button) end
+        if plain == nil and not hasGroup then plain = probeHasAura(rec.button) end
         if plain == nil then
-            local probes = { rec.slotFrame, rec.button }
-            if type(rec.buttons) == "table" then
-                for i = 1, #rec.buttons do probes[#probes + 1] = rec.buttons[i] end
+            local probes
+            if hasGroup then
+                probes = rec.buttons
+            else
+                probes = { rec.slotFrame, rec.button }
             end
+            -- 五格组：任一格 IsShown=true 就算有；全部可读且都 false 才算没有。
+            -- 旧实现第一个可读值就 break —— 第一格恰好隐藏时会把后面仍显示
+            -- 的格一票否决（引擎分配顺序≠格子顺序）。
+            local anyShown, sawProbe, allReadable = false, false, true
             for i = 1, #probes do
                 local probeButton = probes[i]
                 if probeButton ~= nil
                     and (type(probeButton) == "table" or type(probeButton) == "userdata") then
-                    plain = readPlain(function()
-                        local fn = probeButton.IsShown
-                        if type(fn) ~= "function" then return nil end
-                        return fn(probeButton)
-                    end)
-                    if plain ~= nil then break end
+                    sawProbe = true
+                    local fn = nil
+                    pcall(function() fn = probeButton.IsShown end)
+                    if type(fn) ~= "function" then
+                        allReadable = false
+                    else
+                        local v = readPlain(function() return fn(probeButton) end)
+                        if v == true then
+                            anyShown = true
+                            break
+                        elseif v ~= false then
+                            allReadable = false
+                        end
+                    end
                 end
             end
+            if anyShown then plain = true
+            elseif sawProbe and allReadable then plain = false end
         end
         if plain ~= nil then rec.hit = plain end
     end

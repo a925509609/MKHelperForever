@@ -1,5 +1,17 @@
 -- ★ 2026-11-17 职业隔离：非本职业直接跳过，避免职业代码/全局符号污染
 if WR_PlayerClass and WR_PlayerClass ~= "PALADIN" then return end
+-- secret 安全布尔：读不到（secret / 非布尔）返回 nil。
+-- 无限 12.x 受限战斗里 UnitCanAttack / UnitIsDead 可能返回 secret boolean，
+-- 直接 `not v` 会抛 "attempt to compare secret"；本文件所有判定都先过这里。
+local function WR_PaladinForeverRet_SafeBool(v)
+    if type(v) ~= "boolean" then return nil end
+    if type(WR_IsSecretValue) == "function" then
+        local ok, secret = pcall(WR_IsSecretValue, v)
+        if ok and secret == true then return nil end
+    end
+    return v
+end
+
 -- ============================================================
 -- Paladin Forever · Ret 专精循环（60级 / 无限服）
 -- ------------------------------------------------------------
@@ -60,7 +72,19 @@ function WR_PaladinForeverRet()
     end
 
     -- 6. 自动攻击（仅开怪前提示；战斗中视为已激活）
-    if not PlayerMove and UnitCanAttack("player", "target") and not UnitIsDead("target")
+    -- ★ 2026-11-27：UnitCanAttack / UnitIsDead 在受限战斗里可能返回 secret
+    --   boolean，裸 `not` 会当场抛错，被外层看门狗吞掉 → 整个 tick 无提示。
+    local canAttack = false
+    if type(UnitCanAttack) == "function" then
+        local okA, vA = pcall(UnitCanAttack, "player", "target")
+        canAttack = okA and WR_PaladinForeverRet_SafeBool(vA) == true
+    end
+    local targetDead = false
+    if type(UnitIsDead) == "function" then
+        local okD, vD = pcall(UnitIsDead, "target")
+        targetDead = okD and WR_PaladinForeverRet_SafeBool(vD) == true
+    end
+    if not PlayerMove and canAttack and not targetDead
        and not WR_PaladinForever_AutoAttackActive() and WR_SpellUsable("攻击") then
         if WR_ColorFrame_ShowSkill("攻击", 15) then return true end
     end

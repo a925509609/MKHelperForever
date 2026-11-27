@@ -76,6 +76,8 @@ local SECTION_COLLAPSE_KEYS = {
     ["圣印"] = "FH_SEAL_SECTION_COLLAPSED",
     ["功能"] = "FH_FUNC_SECTION_COLLAPSED",
     ["插入"] = "FH_INSERT_SECTION_COLLAPSED",
+    -- ★★ 2026-11-27：防骑「彼岸花」移植专区（单独一行、可独立折叠，不跟「自动」混排）
+    ["彼岸花"] = "FH_BH_SECTION_COLLAPSED",
     -- ★ 2026-11-13：主面板左右两个顶层分区也支持折叠
     --   用户口径：「目前全局，设置无法折叠，全局折叠向右」→ 标题条右侧显示折叠符，点击折叠/展开。
     ["全局"] = "UI_GLOBAL_SECTION_COLLAPSED",
@@ -747,6 +749,7 @@ function WR_LayoutTalentCheckboxes(talentFrame, frameWidth, doLayout)
     --   追加「审判buff」专区放在「圣印」专区上面。
     local sectionPriority = { ["自动"] = 1, ["爆发"] = 2, ["审判buff"] = 3, ["圣印"] = 4, ["插入"] = 5 }
     sectionPriority["功能"] = 4.5   -- 奶骑 2026-11-15 新增「功能」区：排在圣印与插入之间
+    sectionPriority["彼岸花"] = 4.7
     table.sort(sectionOrder, function(a, b)
         local pa = sectionPriority[a] or 99
         local pb = sectionPriority[b] or 99
